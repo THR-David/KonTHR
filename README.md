@@ -31,6 +31,9 @@ konthr-update
 - **Custom Bookkeeping Templates (*Bokföringsmallar*)** — pre-seeded with 12 Swedish *Enskild Firma* templates, fully editable, with one-click **"Spara som mall"** from any existing verifikat and automatic usage sorting.
 - **Swedish Customer Invoicing (*Fakturor & Kundregister*)** — legally compliant Swedish A4 invoices (PDF/print with F-skatt, VAT-nr, Bankgiro/Plusgiro/Swish, VAT breakdown by rate) with one-click **Markera betald & Bokför**.
 - **Paperless-ngx Integration & Smart Autofill** — built-in receipt inbox with **split-screen PDF preview + booking form**, automatic Swedish OCR extraction (total amount, VAT rate, invoice number, date), automatic keyword matching against your templates & past booking history, and automatic `bokförd` tagging.
+- **Bank CSV Reconciliation (*Bankavstämning*)** — optional CSV import for Swedbank, Handelsbanken, SEB, Nordea, Länsförsäkringar, etc., auto-matching `1930` entries, comparing bank vs. ledger balance, and 1-click pre-filled booking on unmatched rows.
+- **One-Click VAT Settlement & Skatteverket `eSKD` XML** — download official Skatteverket `momsdeklaration_*.xml` for direct upload and book the `2610–2649 → 2650` VAT settlement verifier in one click.
+- **Mileage Log (*Körjournal*)** — optional log for business trips in your private car (`25 kr/mil` tax-free) with CSV export and 1-click booking (`5800` / `2018`).
 - **Local Attachments with Inline PDF/Image Preview** — upload and preview PDFs/images directly inside every verifikat.
 - **Full SIE4 Import & Export** — official `#SIETYP 4` and `#FORMAT PC8` (CP437 with `å, ä, ö`), including `#KONTO`, `#IB`, `#UB`, `#RES`, `#RAR`, `#VER`, and `#TRANS`.
 - **6 Swedish Reports (Print/PDF + CSV Export)**:

@@ -512,3 +512,57 @@ export interface AutofillSuggestion {
   confidence: 'high' | 'medium' | 'low';
   lines: NewVerifierLine[];
 }
+
+export interface BankTransactionView {
+  id: number;
+  bookingDate: string;
+  description: string;
+  amount: number;
+  balance: number | null;
+  reference: string;
+  ignored: boolean;
+  matchedVerifier: {
+    id: number;
+    series: string;
+    number: number;
+    description: string;
+    exactLink: boolean;
+  } | null;
+}
+
+export interface BankOverview {
+  transactions: BankTransactionView[];
+  latestBankBalance: number | null;
+  ledger1930Balance: number;
+  unmatchedCount: number;
+}
+
+export interface BankImportSummary {
+  imported: number;
+  duplicatesSkipped: number;
+  totalInFile: number;
+}
+
+export interface MileageTrip {
+  id: number;
+  fiscalYearId: number | null;
+  tripDate: string;
+  fromLocation: string;
+  toLocation: string;
+  purpose: string;
+  distanceKm: number;
+  ratePerMil: number;
+  amount: number;
+  verifierId: number | null;
+  createdAt: string;
+}
+
+export interface NewMileageTrip {
+  fiscalYearId?: number | null;
+  tripDate: string;
+  fromLocation: string;
+  toLocation: string;
+  purpose: string;
+  distanceKm: number;
+  ratePerMil?: number;
+}

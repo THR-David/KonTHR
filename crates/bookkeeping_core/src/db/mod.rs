@@ -1,5 +1,6 @@
 pub mod account_repository;
 pub mod attachment_repository;
+pub mod bank_mileage_repository;
 pub mod connection;
 pub mod fiscal_year_repository;
 pub mod invoice_repository;
@@ -12,6 +13,7 @@ pub mod verifier_repository;
 
 pub use account_repository::*;
 pub use attachment_repository::*;
+pub use bank_mileage_repository::*;
 pub use connection::*;
 pub use fiscal_year_repository::*;
 pub use invoice_repository::*;

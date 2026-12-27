@@ -4,6 +4,8 @@ import type {
   AuthStatus,
   AutofillSuggestion,
   BalanceSheet,
+  BankImportSummary,
+  BankOverview,
   CompanySettings,
   CreateInvoicePayload,
   CreateVerifierWithTransactions,
@@ -12,11 +14,13 @@ import type {
   GeneralLedger,
   IncomeStatement,
   Invoice,
+  MileageTrip,
   MonthlyPoint,
   NeBilagaReport,
   NewAccount,
   NewCustomer,
   NewFiscalYear,
+  NewMileageTrip,
   NewVerifierLine,
   OpeningBalanceWithAccount,
   PaperlessDocumentsResponse,
@@ -494,4 +498,89 @@ export function createTemplateFromVerifier(
 
 export function getPaperlessSuggestion(docId: number): Promise<AutofillSuggestion> {
   return apiFetch<AutofillSuggestion>(`/paperless/documents/${docId}/suggest`);
+}
+
+// ===== Skatteverket eSKD XML & VAT Settlement =====
+
+export function vatEskdDownloadUrl(
+  fiscalYearId?: number,
+  fromDate?: string,
+  toDate?: string,
+): string {
+  return `${API_BASE}/reports/vat/eskd${reportParams(fiscalYearId, fromDate, toDate)}`;
+}
+
+export function bookVatSettlement(payload: {
+  fiscalYearId: number;
+  fromDate?: string;
+  toDate?: string;
+  bookingDate: string;
+}): Promise<Verifier> {
+  return apiFetch<Verifier>('/reports/vat/book-settlement', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+// ===== Bank CSV Reconciliation =====
+
+export function getBankOverview(fiscalYearId?: number): Promise<BankOverview> {
+  const qs = fiscalYearId ? `?fiscal_year_id=${fiscalYearId}` : '';
+  return apiFetch<BankOverview>(`/bank/overview${qs}`);
+}
+
+export function importBankCsv(file: File): Promise<BankImportSummary> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiFetch<BankImportSummary>('/bank/import', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function linkBankVerifier(bankTxId: number, verifierId: number): Promise<void> {
+  return apiFetch<void>(`/bank/${bankTxId}/link/${verifierId}`, { method: 'POST' });
+}
+
+export function setBankIgnored(bankTxId: number, ignored: boolean): Promise<void> {
+  return apiFetch<void>(`/bank/${bankTxId}/ignore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ignored }),
+  });
+}
+
+export function clearBankTransactions(): Promise<void> {
+  return apiFetch<void>('/bank', { method: 'DELETE' });
+}
+
+// ===== Mileage Log (Körjournal) =====
+
+export function getMileageTrips(fiscalYearId?: number): Promise<MileageTrip[]> {
+  const qs = fiscalYearId ? `?fiscal_year_id=${fiscalYearId}` : '';
+  return apiFetch<MileageTrip[]>(`/mileage${qs}`);
+}
+
+export function createMileageTrip(payload: NewMileageTrip): Promise<MileageTrip> {
+  return apiFetch<MileageTrip>('/mileage', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMileageTrip(id: number): Promise<void> {
+  return apiFetch<void>(`/mileage/${id}`, { method: 'DELETE' });
+}
+
+export function bookMileageTrips(payload: {
+  fiscalYearId: number;
+  bookingDate: string;
+}): Promise<{ verifierId: number; bookedTrips: number; totalAmount: number }> {
+  return apiFetch('/mileage/book', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }

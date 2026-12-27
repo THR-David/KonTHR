@@ -1,5 +1,8 @@
-use crate::money::{ore_to_f64, parse_sek_to_ore};
-use crate::CoreResult;
+use crate::db::{AccountRepository, SettingsRepository, VerifierRepository};
+use crate::models::{CreateVerifierWithTransactions, NewVerifierLine, Verifier};
+use crate::money::{format_ore_to_sek, ore_to_f64, parse_sek_to_ore};
+use crate::{CoreError, CoreResult};
+use chrono::NaiveDate;
 use serde::Serialize;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap};
@@ -913,6 +916,158 @@ impl<'a> ReportRepository<'a> {
             total_equity_and_liabilities: ore_to_f64(total_eq_liab),
             accounting_result: ore_to_f64(accounting_result),
         })
+    }
+
+    /// Generate official Skatteverket eSKD XML (v6.0) for uploading Momsdeklaration directly to skatteverket.se
+    pub async fn generate_vat_eskd_xml(
+        &self,
+        fiscal_year_id: Option<i64>,
+        from_date: Option<&str>,
+        to_date: Option<&str>,
+    ) -> CoreResult<(String, String)> {
+        let vat = self.vat_report(fiscal_year_id, from_date, to_date).await?;
+        let settings = SettingsRepository::new(self.pool).get().await?;
+
+        // Skatteverket expects whole kronor (truncate ören / round down for tax amounts)
+        let r05 = vat.total_sales_base.floor() as i64;
+        let r10 = vat.outgoing_vat_25.floor() as i64;
+        let r11 = vat.outgoing_vat_12.floor() as i64;
+        let r12 = vat.outgoing_vat_6.floor() as i64;
+        let r48 = vat.incoming_vat.floor() as i64;
+        let r49 = (r10 + r11 + r12) - r48;
+
+        // Period YYYYMM (from end date of selected range, or YYYY12)
+        let period = to_date
+            .filter(|d| d.len() >= 7)
+            .map(|d| format!("{}{}", &d[0..4], &d[5..7]))
+            .unwrap_or_else(|| {
+                from_date
+                    .filter(|d| d.len() >= 4)
+                    .map(|d| format!("{}12", &d[0..4]))
+                    .unwrap_or_else(|| format!("{}12", chrono::Utc::now().format("%Y")))
+            });
+
+        // Clean OrgNr for Skatteverket (strip spaces; add century prefix if 10 digits)
+        let raw_org: String = settings
+            .org_number
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '-')
+            .collect();
+        let org_nr = if raw_org.is_empty() {
+            "19000101-0000".to_string()
+        } else {
+            raw_org
+        };
+
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\r\n\
+<!DOCTYPE eSKDUpload PUBLIC \"-//Skatteverket, Sweden//DTD Skatteverket eSKDUpload-DTD Version 6.0//EN\" \"https://www.skatteverket.se/download/18.3f4496fd14864cc5ac99cb1/1415022101213/eSKDUpload_6p0.dtd\">\r\n\
+<eSKDUpload Version=\"6.0\">\r\n\
+  <OrgNr>{}</OrgNr>\r\n\
+  <Moms>\r\n\
+    <Period>{}</Period>\r\n\
+    <ForsMomsEjAnnan>{}</ForsMomsEjAnnan>\r\n\
+    <MomsUtgHog>{}</MomsUtgHog>\r\n\
+    <MomsUtgMedel>{}</MomsUtgMedel>\r\n\
+    <MomsUtgLag>{}</MomsUtgLag>\r\n\
+    <MomsIngAvdr>{}</MomsIngAvdr>\r\n\
+    <MomsBetala>{}</MomsBetala>\r\n\
+  </Moms>\r\n\
+</eSKDUpload>\r\n",
+            org_nr, period, r05, r10, r11, r12, r48, r49
+        );
+
+        let filename = format!("momsdeklaration_{}.xml", period);
+        Ok((filename, xml))
+    }
+
+    /// One-click VAT settlement voucher (Momsavslut):
+    /// Zeroes all non-zero VAT accounts (2610..=2649) for the period against 2650 (Redovisningskonto för moms).
+    pub async fn book_vat_settlement(
+        &self,
+        fiscal_year_id: i64,
+        from_date: Option<&str>,
+        to_date: Option<&str>,
+        booking_date: &str,
+    ) -> CoreResult<Verifier> {
+        let txs = self
+            .load_transactions_filtered(Some(fiscal_year_id), from_date, to_date)
+            .await?;
+
+        let mut vat_balances: BTreeMap<i32, (i64, String, i64)> = BTreeMap::new();
+        for (acc_id, acc_num, acc_name, _, amt) in txs {
+            if (2610..=2649).contains(&acc_num) {
+                let ore = parse_sek_to_ore(&amt).unwrap_or(0);
+                vat_balances
+                    .entry(acc_num)
+                    .and_modify(|(_, _, s)| *s += ore)
+                    .or_insert((acc_id, acc_name, ore));
+            }
+        }
+
+        let mut lines = Vec::new();
+        let mut net_ore: i64 = 0;
+
+        for (acc_num, (acc_id, acc_name, bal_ore)) in vat_balances {
+            if bal_ore == 0 {
+                continue;
+            }
+            // Reverse balance to zero out the VAT account
+            let counter_ore = -bal_ore;
+            net_ore += counter_ore;
+            lines.push(NewVerifierLine {
+                account_id: acc_id,
+                amount: format_ore_to_sek(counter_ore),
+                description: Some(format!("Momsavslut {} {}", acc_num, acc_name)),
+            });
+        }
+
+        if lines.is_empty() {
+            return Err(CoreError::Validation(
+                "Inga öppna momsbelopp (2610–2649) att redovisa i vald period".to_string(),
+            ));
+        }
+
+        let settlement_acc = AccountRepository::new(self.pool)
+            .get_or_create(2650, "Redovisningskonto för moms")
+            .await?;
+
+        // Closing line to 2650 balances the voucher to 0
+        if net_ore != 0 {
+            lines.push(NewVerifierLine {
+                account_id: settlement_acc.id,
+                amount: format_ore_to_sek(-net_ore),
+                description: Some(if net_ore > 0 {
+                    "Moms att betala till Skatteverket".to_string()
+                } else {
+                    "Moms att få tillbaka från Skatteverket".to_string()
+                }),
+            });
+        }
+
+        let date = NaiveDate::parse_from_str(booking_date, "%Y-%m-%d")
+            .map_err(|_| CoreError::Validation("Ogiltigt bokföringsdatum".to_string()))?;
+
+        let period_label = match (from_date, to_date) {
+            (Some(f), Some(t)) => format!("{} – {}", f, t),
+            _ => booking_date[..4].to_string(),
+        };
+
+        let (ver, _) = VerifierRepository::new(self.pool)
+            .create_with_transactions(CreateVerifierWithTransactions {
+                series: "A".to_string(),
+                number: None,
+                transaction_date: date,
+                description: format!("Momsredovisning {}", period_label),
+                external_reference: Some("Momsdeklaration".to_string()),
+                fiscal_year_id: Some(fiscal_year_id),
+                paperless_doc_id: None,
+                paperless_doc_title: None,
+                transactions: lines,
+            })
+            .await?;
+
+        Ok(ver)
     }
 }
 

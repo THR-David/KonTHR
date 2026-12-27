@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  bookVatSettlement,
   getAccounts,
   getActiveFiscalYear,
   getBalanceSheet,
@@ -9,9 +10,10 @@ import {
   getNeBilaga,
   getTrialBalance,
   getVatReport,
+  vatEskdDownloadUrl,
 } from '../api/client';
 import { downloadCsv, formatSEK } from '../utils/templates';
-import { Printer, Download, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Printer, Download, CheckCircle2, AlertTriangle, FileCode2, Sparkles } from 'lucide-react';
 
 export type ReportTab =
   | 'income-statement'
@@ -27,9 +29,11 @@ interface ReportsProps {
 }
 
 export default function Reports({ initialTab, initialAccountId }: ReportsProps) {
+  const queryClient = useQueryClient();
   const [selectedReport, setSelectedReport] = useState<ReportTab>(
     initialTab || 'income-statement',
   );
+  const [vatBookedNotice, setVatBookedNotice] = useState<string | null>(null);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [selectedAccountId, setSelectedAccountId] = useState<number>(initialAccountId || 0);
@@ -103,6 +107,27 @@ export default function Reports({ initialTab, initialAccountId }: ReportsProps) 
     queryKey: ['vatReport', fyId, vatRange.from, vatRange.to],
     queryFn: () => getVatReport(fyId, vatRange.from, vatRange.to),
     enabled: selectedReport === 'vat',
+  });
+
+  const vatSettlementMutation = useMutation({
+    mutationFn: () => {
+      const bookingDate = vatRange.to || activeFy?.endDate || new Date().toISOString().split('T')[0];
+      return bookVatSettlement({
+        fiscalYearId: activeFy!.id,
+        fromDate: vatRange.from,
+        toDate: vatRange.to,
+        bookingDate,
+      });
+    },
+    onSuccess: (ver) => {
+      queryClient.invalidateQueries({ queryKey: ['vatReport'] });
+      queryClient.invalidateQueries({ queryKey: ['verifiers'] });
+      queryClient.invalidateQueries({ queryKey: ['balanceSheet'] });
+      queryClient.invalidateQueries({ queryKey: ['accountBalances'] });
+      setVatBookedNotice(
+        `Momsredovisning bokförd som verifikat ${ver.series}${ver.number} (${ver.transactionDate}) mot konto 2650!`,
+      );
+    },
   });
 
   const { data: neBilaga, isLoading: isLoadingNe } = useQuery({
@@ -781,9 +806,55 @@ export default function Reports({ initialTab, initialAccountId }: ReportsProps) 
                     </tbody>
                   </table>
 
+                  <div className="flex flex-wrap items-center gap-3 pt-2 no-print">
+                    <a
+                      href={vatEskdDownloadUrl(fyId, vatRange.from, vatRange.to)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition-colors"
+                    >
+                      <FileCode2 size={15} />
+                      Ladda ner Skatteverket eSKD (.xml)
+                    </a>
+
+                    {activeFy && !activeFy.isClosed && (
+                      <button
+                        type="button"
+                        disabled={vatSettlementMutation.isPending}
+                        onClick={() => {
+                          if (
+                            confirm(
+                              'Bokföra momsredovisning (nollställer 2610–2649 mot 2650 Redovisningskonto för moms)?',
+                            )
+                          ) {
+                            setVatBookedNotice(null);
+                            vatSettlementMutation.mutate();
+                          }
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors"
+                      >
+                        <Sparkles size={15} />
+                        {vatSettlementMutation.isPending
+                          ? 'Bokför...'
+                          : 'Bokför momsredovisning (→ 2650)'}
+                      </button>
+                    )}
+                  </div>
+
+                  {vatBookedNotice && (
+                    <div className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-xl px-4 py-3 text-xs flex items-center gap-2">
+                      <CheckCircle2 size={15} /> {vatBookedNotice}
+                    </div>
+                  )}
+
+                  {vatSettlementMutation.isError && (
+                    <div className="bg-red-500/10 border border-red-500/20 text-red-300 rounded-xl px-4 py-3 text-xs">
+                      {String(vatSettlementMutation.error)}
+                    </div>
+                  )}
+
                   <div className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800 text-xs text-zinc-400">
-                    Tips: Skatteverket kräver hela kronor i momsdeklarationen (avrunda nedåt på
-                    öretal vid inlämning på skatteverket.se).
+                    Tips: Ladda upp <code className="text-blue-400">momsdeklaration_*.xml</code>{' '}
+                    direkt på <strong>skatteverket.se → Momsdeklaration → Ladda upp fil</strong>{' '}
+                    (eSKD-formatet avrundar automatiskt till hela kronor).
                   </div>
                 </div>
               ) : null}

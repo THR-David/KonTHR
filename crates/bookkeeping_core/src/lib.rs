@@ -1,3 +1,4 @@
+pub mod bank_csv;
 pub mod db;
 pub mod models;
 pub mod money;

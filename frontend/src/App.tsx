@@ -3,8 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Layout, { type NavSection } from './components/Layout';
 import Dashboard from './components/Dashboard';
 import PaperlessInbox from './components/PaperlessInbox';
+import BankReconciliation from './components/BankReconciliation';
 import Invoices from './components/Invoices';
 import VerifierList from './components/VerifierList';
+import MileageLog from './components/MileageLog';
 import AccountList from './components/AccountList';
 import FiscalYearManager from './components/FiscalYearManager';
 import SieImport from './components/SieImport';
@@ -100,8 +102,10 @@ function App() {
           />
         )}
         {activeSection === 'kvitton' && <PaperlessInbox onNavigate={setActiveSection} />}
+        {activeSection === 'bank' && <BankReconciliation />}
         {activeSection === 'fakturor' && <Invoices />}
         {activeSection === 'verifikat' && <VerifierList />}
+        {activeSection === 'korjournal' && <MileageLog />}
         {activeSection === 'konton' && <AccountList onOpenLedger={handleOpenLedger} />}
         {activeSection === 'rapporter' && (
           <Reports initialTab={reportInitialTab} initialAccountId={ledgerAccountId} />

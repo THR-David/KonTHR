@@ -15,10 +15,11 @@ use axum::{
 use bookkeeping_core::{
     db::{
         initialize_database, AccountRepository, AttachmentRepository, BalanceSheet,
-        CustomerRepository, FiscalYearRepository, GeneralLedger, IncomeStatement,
-        InvoiceRepository, MonthlyPoint, NeBilagaReport, OpeningBalanceRepository,
-        ReportRepository, SettingsRepository, TemplateRepository, TransactionRepository,
-        TrialBalance, VatReport, VerifierListFilter, VerifierRepository,
+        BankImportSummary, BankOverview, BankRepository, CustomerRepository, FiscalYearRepository,
+        GeneralLedger, IncomeStatement, InvoiceRepository, MileageRepository, MileageTrip,
+        MonthlyPoint, NeBilagaReport, NewMileageTrip, OpeningBalanceRepository, ReportRepository,
+        SettingsRepository, TemplateRepository, TransactionRepository, TrialBalance, VatReport,
+        VerifierListFilter, VerifierRepository,
     },
     models::{
         Account, Attachment, CompanySettings, CreateInvoicePayload,
@@ -841,6 +842,174 @@ async fn get_vat_report(
     Ok(Json(report))
 }
 
+async fn export_vat_eskd(
+    State(state): State<AppState>,
+    Query(q): Query<ReportQuery>,
+) -> Result<Response, AppError> {
+    let (filename, xml) = ReportRepository::new(&*state.pool)
+        .generate_vat_eskd_xml(
+            q.fiscal_year_id,
+            q.from_date.as_deref(),
+            q.to_date.as_deref(),
+        )
+        .await?;
+    let mut resp = xml.into_bytes().into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/xml; charset=iso-8859-1"),
+    );
+    if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", filename)) {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, cd);
+    }
+    Ok(resp)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BookVatSettlementPayload {
+    fiscal_year_id: i64,
+    from_date: Option<String>,
+    to_date: Option<String>,
+    booking_date: String,
+}
+
+async fn book_vat_settlement(
+    State(state): State<AppState>,
+    Json(payload): Json<BookVatSettlementPayload>,
+) -> Result<Json<Verifier>, AppError> {
+    let ver = ReportRepository::new(&*state.pool)
+        .book_vat_settlement(
+            payload.fiscal_year_id,
+            payload.from_date.as_deref(),
+            payload.to_date.as_deref(),
+            &payload.booking_date,
+        )
+        .await?;
+    Ok(Json(ver))
+}
+
+// ===== Bank CSV Reconciliation =====
+
+async fn bank_overview(
+    State(state): State<AppState>,
+    Query(q): Query<FiscalYearQuery>,
+) -> Result<Json<BankOverview>, AppError> {
+    Ok(Json(
+        BankRepository::new(&*state.pool)
+            .overview(q.fiscal_year_id)
+            .await?,
+    ))
+}
+
+async fn bank_import_csv(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<Json<BankImportSummary>, AppError> {
+    let mut bytes = Vec::new();
+    while let Some(field) = multipart.next_field().await? {
+        if field.name() == Some("file") {
+            bytes = field.bytes().await?.to_vec();
+            break;
+        }
+    }
+    if bytes.is_empty() {
+        return Err(anyhow::anyhow!("Ingen CSV-fil uppladdad").into());
+    }
+    Ok(Json(
+        BankRepository::new(&*state.pool).import_csv(&bytes).await?,
+    ))
+}
+
+async fn bank_link_verifier(
+    State(state): State<AppState>,
+    Path((bank_tx_id, verifier_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    BankRepository::new(&*state.pool)
+        .link_verifier(bank_tx_id, verifier_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct IgnoreBankPayload {
+    ignored: bool,
+}
+
+async fn bank_set_ignored(
+    State(state): State<AppState>,
+    Path(bank_tx_id): Path<i64>,
+    Json(payload): Json<IgnoreBankPayload>,
+) -> Result<StatusCode, AppError> {
+    BankRepository::new(&*state.pool)
+        .set_ignored(bank_tx_id, payload.ignored)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn bank_clear_all(State(state): State<AppState>) -> Result<StatusCode, AppError> {
+    BankRepository::new(&*state.pool).clear_all().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ===== Mileage Log (Körjournal) =====
+
+async fn list_mileage(
+    State(state): State<AppState>,
+    Query(q): Query<FiscalYearQuery>,
+) -> Result<Json<Vec<MileageTrip>>, AppError> {
+    Ok(Json(
+        MileageRepository::new(&*state.pool)
+            .list(q.fiscal_year_id)
+            .await?,
+    ))
+}
+
+async fn create_mileage(
+    State(state): State<AppState>,
+    Json(payload): Json<NewMileageTrip>,
+) -> Result<Json<MileageTrip>, AppError> {
+    Ok(Json(
+        MileageRepository::new(&*state.pool).create(payload).await?,
+    ))
+}
+
+async fn delete_mileage(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, AppError> {
+    MileageRepository::new(&*state.pool).delete(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BookMileagePayload {
+    fiscal_year_id: i64,
+    booking_date: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BookMileageResponse {
+    verifier_id: i64,
+    booked_trips: usize,
+    total_amount: f64,
+}
+
+async fn book_mileage(
+    State(state): State<AppState>,
+    Json(payload): Json<BookMileagePayload>,
+) -> Result<Json<BookMileageResponse>, AppError> {
+    let (verifier_id, booked_trips, total_amount) = MileageRepository::new(&*state.pool)
+        .book_unbooked(payload.fiscal_year_id, &payload.booking_date)
+        .await?;
+    Ok(Json(BookMileageResponse {
+        verifier_id,
+        booked_trips,
+        total_amount,
+    }))
+}
+
 async fn get_ne_bilaga(
     State(state): State<AppState>,
     Query(q): Query<FiscalYearQuery>,
@@ -1332,7 +1501,20 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/api/reports/trial-balance", get(get_trial_balance))
         .route("/api/reports/vat", get(get_vat_report))
+        .route("/api/reports/vat/eskd", get(export_vat_eskd))
+        .route("/api/reports/vat/book-settlement", post(book_vat_settlement))
         .route("/api/reports/ne-bilaga", get(get_ne_bilaga))
+        // Bank CSV Reconciliation
+        .route("/api/bank/overview", get(bank_overview))
+        .route("/api/bank/import", post(bank_import_csv))
+        .route("/api/bank/:id/link/:verifier_id", post(bank_link_verifier))
+        .route("/api/bank/:id/ignore", post(bank_set_ignored))
+        .route("/api/bank", delete(bank_clear_all))
+        // Mileage Log (Körjournal)
+        .route("/api/mileage", get(list_mileage))
+        .route("/api/mileage", post(create_mileage))
+        .route("/api/mileage/:id", delete(delete_mileage))
+        .route("/api/mileage/book", post(book_mileage))
         // Paperless-ngx Proxy
         .route("/api/paperless/status", get(paperless_status))
         .route("/api/paperless/documents", get(paperless_documents))

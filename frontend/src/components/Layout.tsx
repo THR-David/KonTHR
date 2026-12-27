@@ -9,6 +9,8 @@ import {
   ArrowLeftRight,
   Receipt,
   FileSpreadsheet,
+  Landmark,
+  Car,
   Settings,
   Menu,
   X,
@@ -22,8 +24,10 @@ import { getFiscalYears, getSettings, logout, setActiveFiscalYear } from '../api
 export type NavSection =
   | 'dashboard'
   | 'kvitton'
+  | 'bank'
   | 'fakturor'
   | 'verifikat'
+  | 'korjournal'
   | 'konton'
   | 'rapporter'
   | 'sie'
@@ -47,8 +51,10 @@ interface NavItem {
 const navItems: NavItem[] = [
   { id: 'dashboard', label: 'Översikt', icon: LayoutDashboard },
   { id: 'kvitton', label: 'Kvitton (Paperless)', icon: Receipt },
+  { id: 'bank', label: 'Bankavstämning', icon: Landmark },
   { id: 'fakturor', label: 'Fakturor & Kunder', icon: FileSpreadsheet },
-  { id: 'verifikat', label: 'Verifikat', icon: FileText },
+  { id: 'verifikat', label: 'Verifikat & Mallar', icon: FileText },
+  { id: 'korjournal', label: 'Körjournal', icon: Car },
   { id: 'konton', label: 'Kontoplan & IB', icon: BookOpen },
   { id: 'rapporter', label: 'Rapporter', icon: BarChart3 },
   { id: 'sie', label: 'SIE4 & Backup', icon: ArrowLeftRight },
@@ -59,8 +65,10 @@ const navItems: NavItem[] = [
 const sectionTitles: Record<NavSection, string> = {
   dashboard: 'Översikt',
   kvitton: 'Kvitton — Paperless-ngx',
+  bank: 'Bankavstämning (CSV)',
   fakturor: 'Fakturor & Kundregister',
-  verifikat: 'Verifikationslista',
+  verifikat: 'Verifikat & Bokföringsmallar',
+  korjournal: 'Körjournal (Milersättning)',
   konton: 'Kontoplan & Ingående balanser',
   rapporter: 'Rapporter',
   sie: 'SIE4 Import / Export & Säkerhetskopia',

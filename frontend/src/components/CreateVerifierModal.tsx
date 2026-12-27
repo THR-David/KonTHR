@@ -10,10 +10,12 @@ import {
   getPaperlessStatus,
   getPaperlessSuggestion,
   getTemplates,
+  linkBankVerifier,
   uploadAttachment,
 } from '../api/client';
 import type {
   AutofillSuggestion,
+  BankTransactionView,
   NewVerifierLine,
   PaperlessDocumentItem,
 } from '../types/models';
@@ -33,6 +35,7 @@ import clsx from 'clsx';
 
 interface VerifierBookingFormProps {
   initialPaperlessDoc?: PaperlessDocumentItem | null;
+  initialBankRow?: BankTransactionView | null;
   onSuccess: () => void;
   onCancel?: () => void;
   embedded?: boolean;
@@ -40,6 +43,7 @@ interface VerifierBookingFormProps {
 
 export function VerifierBookingForm({
   initialPaperlessDoc,
+  initialBankRow,
   onSuccess,
   onCancel,
   embedded = false,
@@ -135,6 +139,40 @@ export function VerifierBookingForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPaperlessDoc?.id]);
 
+  // Pre-fill & auto-match template when booking from Bank CSV Reconciliation
+  useEffect(() => {
+    if (!initialBankRow || templates.length === 0) return;
+    setTransactionDate(initialBankRow.bookingDate);
+    setDescription(initialBankRow.description);
+    if (initialBankRow.reference) setExternalReference(initialBankRow.reference);
+    const absAmt = Math.abs(initialBankRow.amount).toFixed(2);
+    setTemplateAmount(absAmt);
+
+    const hay = `${initialBankRow.description} ${initialBankRow.reference}`.toLowerCase();
+    const isIncoming = initialBankRow.amount > 0;
+    const matched =
+      templates.find((tpl) =>
+        tpl.matchKeywords
+          .split(',')
+          .some((k) => {
+            const kw = k.trim().toLowerCase();
+            return kw.length >= 2 && hay.includes(kw);
+          }),
+      ) ||
+      templates.find((tpl) =>
+        isIncoming ? tpl.category === 'försäljning' : tpl.category === 'inköp',
+      ) ||
+      templates[0];
+
+    if (matched) {
+      setSelectedTemplateId(matched.id);
+      setSeries(matched.defaultSeries);
+      applyTemplate(matched.id, absAmt)
+        .then((lines) => setTransactions(lines))
+        .catch(() => {});
+    }
+  }, [initialBankRow?.id, templates.length]);
+
   const { data: nextNumber } = useQuery({
     queryKey: ['nextVerifierNumber', series, activeFy?.id],
     queryFn: () => getNextVerifierNumber(series, activeFy?.id),
@@ -178,6 +216,9 @@ export function VerifierBookingForm({
 
       if (localFile) {
         await uploadAttachment(created.verifier.id, localFile);
+      }
+      if (initialBankRow) {
+        await linkBankVerifier(initialBankRow.id, created.verifier.id);
       }
       return created;
     },
@@ -555,9 +596,14 @@ export function VerifierBookingForm({
 interface CreateVerifierModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialBankRow?: BankTransactionView | null;
 }
 
-export default function CreateVerifierModal({ isOpen, onClose }: CreateVerifierModalProps) {
+export default function CreateVerifierModal({
+  isOpen,
+  onClose,
+  initialBankRow,
+}: CreateVerifierModalProps) {
   if (!isOpen) return null;
 
   return (
@@ -580,7 +626,11 @@ export default function CreateVerifierModal({ isOpen, onClose }: CreateVerifierM
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
-          <VerifierBookingForm onSuccess={onClose} onCancel={onClose} />
+          <VerifierBookingForm
+            initialBankRow={initialBankRow}
+            onSuccess={onClose}
+            onCancel={onClose}
+          />
         </div>
       </div>
     </div>
