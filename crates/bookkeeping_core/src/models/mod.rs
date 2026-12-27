@@ -4,6 +4,7 @@ pub mod fiscal_year;
 pub mod invoice;
 pub mod opening_balance;
 pub mod settings;
+pub mod template;
 pub mod transaction;
 pub mod verifier;
 
@@ -13,5 +14,6 @@ pub use fiscal_year::*;
 pub use invoice::*;
 pub use opening_balance::*;
 pub use settings::*;
+pub use template::*;
 pub use transaction::*;
 pub use verifier::*;

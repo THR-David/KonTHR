@@ -28,9 +28,9 @@ konthr-update
 
 - **Exact öre arithmetic (`i64`)** — zero floating-point rounding drift in double-entry validation, reports, or SIE4 exports.
 - **Bokföringslagen (BFL) compliance** — atomic balanced verifiers, strict fiscal-year date validation, automatic locking on booking, and one-click **Rättelseverifikat (Storno)**.
-- **Swedish *Enskild Firma* BAS Quick Templates** — Inköp 25%/12%/6%/0%, **Privat utlägg 25%** (`2018`), **EU/Utland omvänd moms 25%** (`4535`/`2645`/`2614`), Försäljning 25%/12%/6%, Eget uttag (`2013`), Egen insättning (`2018`), and Bankavgift (`6570`).
-- **Swedish Customer Invoicing (Fakturor & Kundregister)** — create legally compliant Swedish A4 invoices (PDF/print with F-skatt, VAT-nr, Bankgiro/Plusgiro/Swish, VAT breakdown by rate) with one-click **Markera betald & Bokför** (supports both *kontantmetoden* and *fakturametoden*).
-- **Paperless-ngx Integration** — built-in receipt inbox proxied through the backend (no CORS issues, API token stays server-side) with **split-screen PDF preview + booking form** and automatic `bokförd` tagging.
+- **Custom Bookkeeping Templates (*Bokföringsmallar*)** — pre-seeded with 12 Swedish *Enskild Firma* templates, fully editable, with one-click **"Spara som mall"** from any existing verifikat and automatic usage sorting.
+- **Swedish Customer Invoicing (*Fakturor & Kundregister*)** — legally compliant Swedish A4 invoices (PDF/print with F-skatt, VAT-nr, Bankgiro/Plusgiro/Swish, VAT breakdown by rate) with one-click **Markera betald & Bokför**.
+- **Paperless-ngx Integration & Smart Autofill** — built-in receipt inbox with **split-screen PDF preview + booking form**, automatic Swedish OCR extraction (total amount, VAT rate, invoice number, date), automatic keyword matching against your templates & past booking history, and automatic `bokförd` tagging.
 - **Local Attachments with Inline PDF/Image Preview** — upload and preview PDFs/images directly inside every verifikat.
 - **Full SIE4 Import & Export** — official `#SIETYP 4` and `#FORMAT PC8` (CP437 with `å, ä, ö`), including `#KONTO`, `#IB`, `#UB`, `#RES`, `#RAR`, `#VER`, and `#TRANS`.
 - **6 Swedish Reports (Print/PDF + CSV Export)**:

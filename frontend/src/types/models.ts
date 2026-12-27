@@ -447,3 +447,68 @@ export interface CreateInvoicePayload {
   notes?: string;
   lines: InvoiceLineInput[];
 }
+
+export interface VerifierTemplateLine {
+  id: number;
+  templateId: number;
+  position: number;
+  accountNumber: number;
+  side: 'debit' | 'credit';
+  amountMode:
+    | 'total'
+    | 'net_25'
+    | 'vat_25'
+    | 'net_12'
+    | 'vat_12'
+    | 'net_6'
+    | 'vat_6'
+    | 'vat_25_of_total'
+    | 'fixed'
+    | 'remainder';
+  fixedAmount: string;
+  description: string;
+}
+
+export interface VerifierTemplate {
+  id: number;
+  name: string;
+  description: string;
+  defaultSeries: string;
+  category: string;
+  matchKeywords: string;
+  usageCount: number;
+  lines: VerifierTemplateLine[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TemplateLineInput {
+  accountNumber: number;
+  side: 'debit' | 'credit';
+  amountMode: VerifierTemplateLine['amountMode'];
+  fixedAmount?: string;
+  description?: string;
+}
+
+export interface UpsertVerifierTemplate {
+  name: string;
+  description?: string;
+  defaultSeries?: string;
+  category?: string;
+  matchKeywords?: string;
+  lines: TemplateLineInput[];
+}
+
+export interface AutofillSuggestion {
+  series: string;
+  transactionDate: string;
+  description: string;
+  externalReference: string | null;
+  detectedTotal: string | null;
+  detectedVatRate: number | null;
+  matchedTemplateId: number | null;
+  matchedTemplateName: string | null;
+  matchReason: string;
+  confidence: 'high' | 'medium' | 'low';
+  lines: NewVerifierLine[];
+}

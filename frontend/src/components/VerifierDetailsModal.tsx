@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   attachmentFileUrl,
+  createTemplateFromVerifier,
   deleteAttachment,
   getAccounts,
   getAttachments,
@@ -23,6 +24,8 @@ import {
   Trash2,
   Upload,
   Lock,
+  BookmarkPlus,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface VerifierDetailsModalProps {
@@ -40,6 +43,7 @@ export default function VerifierDetailsModal({
   const [showPreview, setShowPreview] = useState(!!verifier?.paperlessDocId);
   const [previewAttachmentId, setPreviewAttachmentId] = useState<number | null>(null);
   const [stornoError, setStornoError] = useState<string | null>(null);
+  const [savedTemplateNotice, setSavedTemplateNotice] = useState<string | null>(null);
 
   const { data: transactions = [], isLoading: isLoadingTransactions } = useQuery({
     queryKey: ['transactions', verifier?.id],
@@ -85,6 +89,31 @@ export default function VerifierDetailsModal({
     },
     onError: (err) => setStornoError(String(err)),
   });
+
+  const saveTemplateMutation = useMutation({
+    mutationFn: (payload: { name: string; matchKeywords: string }) =>
+      createTemplateFromVerifier(verifier!.id, {
+        name: payload.name,
+        matchKeywords: payload.matchKeywords,
+        keepFixedAmounts: false,
+      }),
+    onSuccess: (tpl) => {
+      queryClient.invalidateQueries({ queryKey: ['templates'] });
+      setSavedTemplateNotice(`Mallen "${tpl.name}" sparades! Den finns nu under Mallar och Nytt verifikat.`);
+    },
+    onError: (err) => setStornoError(String(err)),
+  });
+
+  const handleSaveAsTemplate = () => {
+    const name = prompt('Namn på bokföringsmallen:', verifier?.description || '');
+    if (!name || !name.trim()) return;
+    const kw =
+      prompt(
+        'Valfria Paperless-ngx nyckelord (kommaseparerade, t.ex. leverantörsnamn) för automatisk autofyllning:',
+        '',
+      ) || '';
+    saveTemplateMutation.mutate({ name: name.trim(), matchKeywords: kw.trim() });
+  };
 
   if (!isOpen || !verifier) return null;
 
@@ -334,6 +363,12 @@ export default function VerifierDetailsModal({
             )}
           </div>
 
+          {savedTemplateNotice && (
+            <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3 flex items-center gap-2">
+              <CheckCircle2 size={15} /> {savedTemplateNotice}
+            </div>
+          )}
+
           {stornoError && (
             <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl p-3">
               {stornoError}
@@ -342,13 +377,21 @@ export default function VerifierDetailsModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-zinc-800 bg-zinc-900/60 flex items-center justify-between gap-3 rounded-b-2xl">
-          <div>
+        <div className="px-6 py-4 border-t border-zinc-800 bg-zinc-900/60 flex flex-wrap items-center justify-between gap-3 rounded-b-2xl">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleSaveAsTemplate}
+              disabled={saveTemplateMutation.isPending}
+              className="flex items-center gap-2 px-3.5 py-2 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/30 rounded-xl text-xs font-semibold transition-colors"
+            >
+              <BookmarkPlus size={14} />
+              {saveTemplateMutation.isPending ? 'Sparar mall...' : 'Spara som mall'}
+            </button>
             {!verifier.correctedById && (
               <button
                 onClick={handleStorno}
                 disabled={reverseMutation.isPending}
-                className="flex items-center gap-2 px-4 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors"
+                className="flex items-center gap-2 px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors"
               >
                 <RotateCcw size={14} />
                 {reverseMutation.isPending

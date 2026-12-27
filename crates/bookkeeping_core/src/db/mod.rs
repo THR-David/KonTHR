@@ -6,6 +6,7 @@ pub mod invoice_repository;
 pub mod opening_balance_repository;
 pub mod report_repository;
 pub mod settings_repository;
+pub mod template_repository;
 pub mod transaction_repository;
 pub mod verifier_repository;
 
@@ -17,5 +18,6 @@ pub use invoice_repository::*;
 pub use opening_balance_repository::*;
 pub use report_repository::*;
 pub use settings_repository::*;
+pub use template_repository::*;
 pub use transaction_repository::*;
 pub use verifier_repository::*;

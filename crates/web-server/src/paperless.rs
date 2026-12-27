@@ -398,6 +398,62 @@ pub async fn fetch_documents(
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct PaperlessFullDocument {
+    #[allow(dead_code)]
+    pub id: i64,
+    pub title: String,
+    pub created_date: String,
+    pub correspondent_name: Option<String>,
+    pub tag_names: Vec<String>,
+    pub content: String,
+}
+
+pub async fn fetch_single_document(
+    client: &reqwest::Client,
+    cfg: &PaperlessConfig,
+    doc_id: i64,
+) -> anyhow::Result<PaperlessFullDocument> {
+    if !cfg.is_configured() {
+        anyhow::bail!("Paperless-ngx är inte konfigurerad");
+    }
+
+    let resp = client
+        .get(format!("{}/api/documents/{}/", cfg.url, doc_id))
+        .header("Authorization", format!("Token {}", cfg.token))
+        .send()
+        .await?;
+
+    if !resp.status().is_success() {
+        anyhow::bail!("Paperless-ngx svarade HTTP {}", resp.status());
+    }
+
+    let doc: RawPaperlessDoc = resp.json().await?;
+    let tags = fetch_tags(client, cfg).await.unwrap_or_default();
+    let tag_map: HashMap<i64, String> = tags.into_iter().map(|t| (t.id, t.name)).collect();
+    let correspondents = fetch_correspondents(client, cfg).await.unwrap_or_default();
+
+    let created_date = doc
+        .created_date
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| doc.created.chars().take(10).collect());
+
+    Ok(PaperlessFullDocument {
+        id: doc.id,
+        title: doc.title,
+        created_date,
+        correspondent_name: doc
+            .correspondent
+            .and_then(|cid| correspondents.get(&cid).cloned()),
+        tag_names: doc
+            .tags
+            .iter()
+            .filter_map(|tid| tag_map.get(tid).cloned())
+            .collect(),
+        content: doc.content.unwrap_or_default(),
+    })
+}
+
 pub async fn proxy_document_binary(
     client: &reqwest::Client,
     cfg: &PaperlessConfig,

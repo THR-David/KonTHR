@@ -1,7 +1,9 @@
 mod auth;
+mod autofill;
 mod paperless;
 
 use auth::{auth_status, login, logout, require_auth_middleware, AuthConfig};
+use autofill::{suggest_verifier_from_paperless, AutofillSuggestion};
 use axum::{
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{header, HeaderValue, StatusCode},
@@ -15,23 +17,25 @@ use bookkeeping_core::{
         initialize_database, AccountRepository, AttachmentRepository, BalanceSheet,
         CustomerRepository, FiscalYearRepository, GeneralLedger, IncomeStatement,
         InvoiceRepository, MonthlyPoint, NeBilagaReport, OpeningBalanceRepository,
-        ReportRepository, SettingsRepository, TransactionRepository, TrialBalance, VatReport,
-        VerifierListFilter, VerifierRepository,
+        ReportRepository, SettingsRepository, TemplateRepository, TransactionRepository,
+        TrialBalance, VatReport, VerifierListFilter, VerifierRepository,
     },
     models::{
-        Account, Attachment, CompanySettings, CreateInvoicePayload, CreateVerifierWithTransactions,
-        Customer, FiscalYear, Invoice, MarkInvoicePaidPayload, NewAccount, NewAttachment,
-        NewCustomer, NewFiscalYear, NewTransaction, NewVerifier, OpeningBalance,
-        OpeningBalanceWithAccount, Transaction, UpdateAccount, UpdateCompanySettings,
-        UpdateCustomer, UpdateFiscalYear, UpdateTransaction, UpdateVerifier, UpsertOpeningBalance,
-        Verifier, VerifierSummary,
+        Account, Attachment, CompanySettings, CreateInvoicePayload,
+        CreateTemplateFromVerifierPayload, CreateVerifierWithTransactions, Customer, FiscalYear,
+        Invoice, MarkInvoicePaidPayload, NewAccount, NewAttachment, NewCustomer, NewFiscalYear,
+        NewTransaction, NewVerifier, NewVerifierLine, OpeningBalance, OpeningBalanceWithAccount,
+        Transaction, UpdateAccount, UpdateCompanySettings, UpdateCustomer, UpdateFiscalYear,
+        UpdateTransaction, UpdateVerifier, UpsertOpeningBalance, UpsertVerifierTemplate, Verifier,
+        VerifierSummary, VerifierTemplate,
     },
     sie::{export_sie4_from_db, import_sie4_into_db, SieImportSummary},
 };
 use chrono::Utc;
 use paperless::{
-    build_http_client, fetch_documents, fetch_status, mark_document_booked, proxy_document_binary,
-    resolve_paperless_config, PaperlessDocumentsResponse, PaperlessStatusResponse,
+    build_http_client, fetch_documents, fetch_single_document, fetch_status, mark_document_booked,
+    proxy_document_binary, resolve_paperless_config, PaperlessDocumentsResponse,
+    PaperlessStatusResponse,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -923,6 +927,81 @@ async fn paperless_mark_booked(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn paperless_suggest(
+    State(state): State<AppState>,
+    Path(doc_id): Path<i64>,
+) -> Result<Json<AutofillSuggestion>, AppError> {
+    let cfg = resolve_paperless_config(&state.pool).await?;
+    let doc = fetch_single_document(&state.http_client, &cfg, doc_id).await?;
+    let suggestion = suggest_verifier_from_paperless(&state.pool, &doc).await?;
+    Ok(Json(suggestion))
+}
+
+// ===== Verifier Templates (Bokföringsmallar) =====
+
+async fn list_templates(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<VerifierTemplate>>, AppError> {
+    Ok(Json(TemplateRepository::new(&*state.pool).list().await?))
+}
+
+async fn create_template(
+    State(state): State<AppState>,
+    Json(payload): Json<UpsertVerifierTemplate>,
+) -> Result<Json<VerifierTemplate>, AppError> {
+    Ok(Json(
+        TemplateRepository::new(&*state.pool).create(payload).await?,
+    ))
+}
+
+async fn update_template(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<UpsertVerifierTemplate>,
+) -> Result<Json<VerifierTemplate>, AppError> {
+    Ok(Json(
+        TemplateRepository::new(&*state.pool)
+            .update(id, payload)
+            .await?,
+    ))
+}
+
+async fn delete_template(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, AppError> {
+    TemplateRepository::new(&*state.pool).delete(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ApplyTemplateRequest {
+    amount: String,
+}
+
+async fn apply_template(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<ApplyTemplateRequest>,
+) -> Result<Json<Vec<NewVerifierLine>>, AppError> {
+    let repo = TemplateRepository::new(&*state.pool);
+    let tpl = repo.get_by_id(id).await?;
+    let _ = repo.increment_usage(id).await;
+    let lines = repo.apply_template(&tpl, &req.amount).await?;
+    Ok(Json(lines))
+}
+
+async fn create_template_from_verifier(
+    State(state): State<AppState>,
+    Path(verifier_id): Path<i64>,
+    Json(payload): Json<CreateTemplateFromVerifierPayload>,
+) -> Result<Json<VerifierTemplate>, AppError> {
+    let created = TemplateRepository::new(&*state.pool)
+        .create_from_verifier(verifier_id, payload)
+        .await?;
+    Ok(Json(created))
+}
+
 // ===== Customers & Invoices (Kundregister & Fakturering) =====
 
 async fn list_customers(State(state): State<AppState>) -> Result<Json<Vec<Customer>>, AppError> {
@@ -1262,6 +1341,20 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/paperless/documents/:id/mark-booked",
             post(paperless_mark_booked),
+        )
+        .route(
+            "/api/paperless/documents/:id/suggest",
+            get(paperless_suggest),
+        )
+        // Verifier Templates
+        .route("/api/templates", get(list_templates))
+        .route("/api/templates", post(create_template))
+        .route("/api/templates/:id", put(update_template))
+        .route("/api/templates/:id", delete(delete_template))
+        .route("/api/templates/:id/apply", post(apply_template))
+        .route(
+            "/api/templates/from-verifier/:verifier_id",
+            post(create_template_from_verifier),
         )
         // Customers & Invoices
         .route("/api/customers", get(list_customers))

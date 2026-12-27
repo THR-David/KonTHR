@@ -4,6 +4,7 @@ import { getActiveFiscalYear, getVerifiers } from '../api/client';
 import type { VerifierSummary } from '../types/models';
 import CreateVerifierModal from './CreateVerifierModal';
 import VerifierDetailsModal from './VerifierDetailsModal';
+import TemplatesManager from './TemplatesManager';
 import { formatSEK } from '../utils/templates';
 import {
   Plus,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 
 export default function VerifierList() {
+  const [view, setView] = useState<'list' | 'templates'>('list');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [selectedVerifier, setSelectedVerifier] = useState<VerifierSummary | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -64,15 +66,41 @@ export default function VerifierList() {
           </div>
         </div>
 
-        <button
-          onClick={() => setIsCreateModalOpen(true)}
-          disabled={activeFy?.isClosed}
-          className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl font-semibold text-sm shadow-lg shadow-emerald-900/20 transition-all"
-        >
-          <Plus size={16} />
-          <span>Skapa nytt verifikat</span>
-        </button>
+        <div className="flex items-center gap-3">
+          <div className="inline-flex bg-zinc-900 border border-zinc-800 rounded-xl p-1">
+            <button
+              onClick={() => setView('list')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                view === 'list' ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Verifikat
+            </button>
+            <button
+              onClick={() => setView('templates')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                view === 'templates' ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Bokföringsmallar
+            </button>
+          </div>
+
+          <button
+            onClick={() => setIsCreateModalOpen(true)}
+            disabled={activeFy?.isClosed}
+            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl font-semibold text-sm shadow-lg shadow-emerald-900/20 transition-all"
+          >
+            <Plus size={16} />
+            <span>Skapa nytt verifikat</span>
+          </button>
+        </div>
       </div>
+
+      {view === 'templates' ? (
+        <TemplatesManager />
+      ) : (
+        <>
 
       {/* Filter Toolbar */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -240,6 +268,8 @@ export default function VerifierList() {
             </table>
           </div>
         </div>
+      )}
+        </>
       )}
 
       <CreateVerifierModal

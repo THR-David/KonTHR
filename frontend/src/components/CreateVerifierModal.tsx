@@ -1,17 +1,23 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  applyTemplate,
   createVerifierFull,
   getAccounts,
   getActiveFiscalYear,
   getNextVerifierNumber,
   getPaperlessDocuments,
   getPaperlessStatus,
+  getPaperlessSuggestion,
+  getTemplates,
   uploadAttachment,
 } from '../api/client';
-import type { NewVerifierLine, PaperlessDocumentItem } from '../types/models';
+import type {
+  AutofillSuggestion,
+  NewVerifierLine,
+  PaperlessDocumentItem,
+} from '../types/models';
 import { TransactionEntry } from './TransactionEntry';
-import { SWEDISH_TEMPLATES, buildTemplateLines } from '../utils/templates';
 import {
   X,
   AlertCircle,
@@ -21,6 +27,7 @@ import {
   Paperclip,
   Search,
   Check,
+  Wand2,
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -49,6 +56,11 @@ export function VerifierBookingForm({
     queryFn: () => getAccounts(false),
   });
 
+  const { data: templates = [] } = useQuery({
+    queryKey: ['templates'],
+    queryFn: getTemplates,
+  });
+
   const { data: paperlessStatus } = useQuery({
     queryKey: ['paperlessStatus'],
     queryFn: getPaperlessStatus,
@@ -69,35 +81,59 @@ export function VerifierBookingForm({
   const [externalReference, setExternalReference] = useState('');
   const [transactions, setTransactions] = useState<NewVerifierLine[]>([]);
 
-  // Quick Swedish template state
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('purchase_25');
+  // Template application state (backed by DB templates!)
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number>(0);
   const [templateAmount, setTemplateAmount] = useState('');
-  const [templateCounterAccId, setTemplateCounterAccId] = useState<number>(0);
 
-  // Linked Paperless doc & optional local file
+  // Linked Paperless doc & Autofill state
   const [linkedDoc, setLinkedDoc] = useState<{ id: number; title: string } | null>(
     initialPaperlessDoc
       ? { id: initialPaperlessDoc.id, title: initialPaperlessDoc.title }
       : null,
   );
+  const [autofillInfo, setAutofillInfo] = useState<AutofillSuggestion | null>(null);
+  const [autofillLoading, setAutofillLoading] = useState(false);
+
   const [showPaperlessPicker, setShowPaperlessPicker] = useState(false);
   const [paperlessSearch, setPaperlessSearch] = useState('');
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  // Default to first (most-used) template once loaded
+  useEffect(() => {
+    if (selectedTemplateId === 0 && templates.length > 0) {
+      setSelectedTemplateId(templates[0].id);
+    }
+  }, [templates, selectedTemplateId]);
+
+  const runPaperlessAutofill = async (docId: number) => {
+    setAutofillLoading(true);
+    try {
+      const suggestion = await getPaperlessSuggestion(docId);
+      setAutofillInfo(suggestion);
+      if (suggestion.series) setSeries(suggestion.series);
+      if (suggestion.transactionDate) setTransactionDate(suggestion.transactionDate);
+      if (suggestion.description) setDescription(suggestion.description);
+      if (suggestion.externalReference) setExternalReference(suggestion.externalReference);
+      if (suggestion.detectedTotal) setTemplateAmount(suggestion.detectedTotal);
+      if (suggestion.matchedTemplateId) setSelectedTemplateId(suggestion.matchedTemplateId);
+      if (suggestion.lines.length >= 2) {
+        setTransactions(suggestion.lines);
+      }
+    } catch {
+      // Non-fatal: user can still fill manually
+    } finally {
+      setAutofillLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (initialPaperlessDoc) {
-      setTransactionDate(
-        initialPaperlessDoc.createdDate || new Date().toISOString().split('T')[0],
-      );
-      setDescription(
-        [initialPaperlessDoc.correspondentName, initialPaperlessDoc.title]
-          .filter(Boolean)
-          .join(' — '),
-      );
       setLinkedDoc({ id: initialPaperlessDoc.id, title: initialPaperlessDoc.title });
+      runPaperlessAutofill(initialPaperlessDoc.id);
     }
-  }, [initialPaperlessDoc]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPaperlessDoc?.id]);
 
   const { data: nextNumber } = useQuery({
     queryKey: ['nextVerifierNumber', series, activeFy?.id],
@@ -111,20 +147,21 @@ export function VerifierBookingForm({
     enabled: showPaperlessPicker && !!paperlessStatus?.connected,
   });
 
-  const applyTemplate = () => {
-    const tpl = SWEDISH_TEMPLATES.find((t) => t.id === selectedTemplateId);
-    if (!tpl || !templateAmount) return;
-    const lines = buildTemplateLines(
-      tpl,
-      templateAmount,
-      accounts,
-      templateCounterAccId || undefined,
-    );
-    if (lines.length > 0) {
+  const applyTemplateMutation = useMutation({
+    mutationFn: () => applyTemplate(selectedTemplateId, templateAmount || '0.00'),
+    onSuccess: (lines) => {
+      const tpl = templates.find((t) => t.id === selectedTemplateId);
+      if (tpl) {
+        setSeries(tpl.defaultSeries);
+        if (!description.trim() && tpl.description) {
+          setDescription(tpl.name);
+        }
+      }
       setTransactions(lines);
       setValidationError(null);
-    }
-  };
+      queryClient.invalidateQueries({ queryKey: ['templates'] });
+    },
+  });
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -157,6 +194,7 @@ export function VerifierBookingForm({
       setTemplateAmount('');
       setTransactions([]);
       setLocalFile(null);
+      setAutofillInfo(null);
       if (!initialPaperlessDoc) setLinkedDoc(null);
       onSuccess();
     },
@@ -171,7 +209,7 @@ export function VerifierBookingForm({
       return;
     }
     if (transactions.length < 2) {
-      setValidationError('Lägg till minst två konteringsrader (eller använd en snabbmall).');
+      setValidationError('Lägg till minst två konteringsrader (eller använd en mall).');
       return;
     }
     if (transactions.some((t) => !t.accountId)) {
@@ -191,16 +229,49 @@ export function VerifierBookingForm({
     mutation.mutate();
   };
 
-  const selectedTemplate = SWEDISH_TEMPLATES.find((t) => t.id === selectedTemplateId);
-  const counterAccounts = accounts.filter((a) => {
-    if (!selectedTemplate) return true;
-    if (selectedTemplate.direction === 'purchase') return a.accountNumber >= 4000;
-    if (selectedTemplate.direction === 'sale') return a.accountNumber >= 3000 && a.accountNumber < 4000;
-    return a.accountNumber >= 2000 && a.accountNumber < 2100;
-  });
+  const selectedTemplate = templates.find((t) => t.id === selectedTemplateId);
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      {/* Paperless Smart Autofill Banner */}
+      {linkedDoc && (
+        <div
+          className={clsx(
+            'rounded-xl px-4 py-3 border text-xs flex items-center justify-between gap-3',
+            autofillInfo?.confidence === 'high'
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+              : 'bg-blue-500/10 border-blue-500/25 text-blue-200',
+          )}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {autofillLoading ? (
+              <Loader2 size={15} className="animate-spin shrink-0 mt-0.5 text-blue-400" />
+            ) : (
+              <Wand2 size={15} className="shrink-0 mt-0.5 text-emerald-400" />
+            )}
+            <div className="min-w-0">
+              <div className="font-semibold">
+                {autofillLoading
+                  ? 'Läser OCR från Paperless-ngx och matchar mallar...'
+                  : 'Smart autofyllning (Paperless-ngx OCR + mallar)'}
+              </div>
+              {autofillInfo && !autofillLoading && (
+                <div className="opacity-90 mt-0.5">{autofillInfo.matchReason}</div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={autofillLoading}
+            onClick={() => runPaperlessAutofill(linkedDoc.id)}
+            className="px-2.5 py-1 bg-zinc-900/70 hover:bg-zinc-800 border border-zinc-700 rounded-lg text-[11px] font-medium shrink-0"
+          >
+            Autofyll igen
+          </button>
+        </div>
+      )}
+
       {/* Header fields */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
@@ -259,45 +330,33 @@ export function VerifierBookingForm({
           type="text"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="t.ex. Inköp verktyg Bauhaus, Konsultarvode kund X..."
+          placeholder="t.ex. Inköp verktyg Bauhaus, Drivmedel Circle K..."
           required
           className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
         />
       </div>
 
-      {/* Swedish Quick Template Helper */}
+      {/* Saved Custom Templates Selector */}
       <div className="p-4 rounded-xl bg-blue-500/5 border border-blue-500/20 space-y-3">
-        <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider">
-          <Sparkles size={14} />
-          Snabbkontering (Enskild Firma)
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider">
+            <Sparkles size={14} />
+            Bokföringsmall
+          </div>
+          <span className="text-[11px] text-zinc-500">
+            Sorterade efter dina mest använda mallar
+          </span>
         </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
           <select
             value={selectedTemplateId}
-            onChange={(e) => {
-              setSelectedTemplateId(e.target.value);
-              setTemplateCounterAccId(0);
-            }}
-            className="sm:col-span-4 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
+            onChange={(e) => setSelectedTemplateId(Number(e.target.value))}
+            className="sm:col-span-6 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
           >
-            {SWEDISH_TEMPLATES.map((t) => (
+            {templates.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={templateCounterAccId}
-            onChange={(e) => setTemplateCounterAccId(Number(e.target.value))}
-            className="sm:col-span-4 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500"
-          >
-            <option value={0}>
-              Standardkonto ({selectedTemplate?.defaultCounterAccount})
-            </option>
-            {counterAccounts.slice(0, 120).map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.accountNumber} — {a.name}
               </option>
             ))}
           </select>
@@ -308,20 +367,21 @@ export function VerifierBookingForm({
             min="0"
             value={templateAmount}
             onChange={(e) => setTemplateAmount(e.target.value)}
-            placeholder="Total inkl. moms"
-            className="sm:col-span-2 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-right font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+            placeholder="Totalbelopp (SEK)"
+            className="sm:col-span-3 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-right font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
           />
 
           <button
             type="button"
-            onClick={applyTemplate}
-            disabled={!templateAmount}
-            className="sm:col-span-2 px-3 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold transition-colors"
+            onClick={() => applyTemplateMutation.mutate()}
+            disabled={!selectedTemplateId || applyTemplateMutation.isPending}
+            className="sm:col-span-3 px-3 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold transition-colors"
           >
-            Fyll i rader
+            {applyTemplateMutation.isPending ? 'Beräknar...' : 'Använd mall'}
           </button>
         </div>
-        {selectedTemplate && (
+
+        {selectedTemplate?.description && (
           <p className="text-[11px] text-zinc-500">{selectedTemplate.description}</p>
         )}
       </div>
@@ -353,7 +413,10 @@ export function VerifierBookingForm({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setLinkedDoc(null)}
+                  onClick={() => {
+                    setLinkedDoc(null);
+                    setAutofillInfo(null);
+                  }}
                   className="hover:text-white ml-1"
                 >
                   <X size={13} />
@@ -366,7 +429,7 @@ export function VerifierBookingForm({
                 className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition-colors"
               >
                 <Receipt size={14} className="text-emerald-400" />
-                Koppla kvitto från Paperless-ngx
+                Koppla & autofyll från Paperless-ngx
               </button>
             ) : null}
 
@@ -461,8 +524,8 @@ export function VerifierBookingForm({
                   type="button"
                   onClick={() => {
                     setLinkedDoc({ id: doc.id, title: doc.title });
-                    if (!description.trim()) setDescription(doc.title);
                     setShowPaperlessPicker(false);
+                    runPaperlessAutofill(doc.id);
                   }}
                   className="w-full px-4 py-3 text-left hover:bg-zinc-800 transition-colors flex items-center justify-between gap-3"
                 >
@@ -504,7 +567,7 @@ export default function CreateVerifierModal({ isOpen, onClose }: CreateVerifierM
           <div>
             <h2 className="text-lg font-bold text-white">Nytt verifikat</h2>
             <p className="text-xs text-zinc-400">
-              Använd en snabbmall eller kontera manuellt mot svensk BAS-plan
+              Välj en av dina sparade mallar, autofyll från Paperless-ngx eller kontera manuellt
             </p>
           </div>
           <button

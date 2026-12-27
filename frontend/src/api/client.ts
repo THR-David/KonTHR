@@ -2,6 +2,7 @@ import type {
   Account,
   Attachment,
   AuthStatus,
+  AutofillSuggestion,
   BalanceSheet,
   CompanySettings,
   CreateInvoicePayload,
@@ -16,6 +17,7 @@ import type {
   NewAccount,
   NewCustomer,
   NewFiscalYear,
+  NewVerifierLine,
   OpeningBalanceWithAccount,
   PaperlessDocumentsResponse,
   PaperlessStatusResponse,
@@ -25,9 +27,11 @@ import type {
   UpdateAccount,
   UpdateCompanySettings,
   UpdateVerifier,
+  UpsertVerifierTemplate,
   VatReport,
   Verifier,
   VerifierSummary,
+  VerifierTemplate,
 } from '../types/models';
 
 const API_BASE = '/api';
@@ -433,4 +437,61 @@ export function cancelInvoice(id: number): Promise<Invoice> {
 
 export function deleteInvoice(id: number): Promise<void> {
   return apiFetch<void>(`/invoices/${id}`, { method: 'DELETE' });
+}
+
+// ===== Verifier Templates & Paperless Smart Autofill =====
+
+export function getTemplates(): Promise<VerifierTemplate[]> {
+  return apiFetch<VerifierTemplate[]>('/templates');
+}
+
+export function createTemplate(payload: UpsertVerifierTemplate): Promise<VerifierTemplate> {
+  return apiFetch<VerifierTemplate>('/templates', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTemplate(
+  id: number,
+  payload: UpsertVerifierTemplate,
+): Promise<VerifierTemplate> {
+  return apiFetch<VerifierTemplate>(`/templates/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTemplate(id: number): Promise<void> {
+  return apiFetch<void>(`/templates/${id}`, { method: 'DELETE' });
+}
+
+export function applyTemplate(id: number, amount: string): Promise<NewVerifierLine[]> {
+  return apiFetch<NewVerifierLine[]>(`/templates/${id}/apply`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount }),
+  });
+}
+
+export function createTemplateFromVerifier(
+  verifierId: number,
+  payload: {
+    name: string;
+    category?: string;
+    matchKeywords?: string;
+    keepFixedAmounts?: boolean;
+  },
+): Promise<VerifierTemplate> {
+  return apiFetch<VerifierTemplate>(`/templates/from-verifier/${verifierId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getPaperlessSuggestion(docId: number): Promise<AutofillSuggestion> {
+  return apiFetch<AutofillSuggestion>(`/paperless/documents/${docId}/suggest`);
 }
