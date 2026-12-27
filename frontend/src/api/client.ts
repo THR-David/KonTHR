@@ -365,6 +365,14 @@ export function getNeBilaga(fiscalYearId?: number): Promise<NeBilagaReport> {
   return apiFetch<NeBilagaReport>(`/reports/ne-bilaga${reportParams(fiscalYearId)}`);
 }
 
+export function neSruInfoDownloadUrl(fiscalYearId?: number): string {
+  return `${API_BASE}/reports/ne-bilaga/sru/info${reportParams(fiscalYearId)}`;
+}
+
+export function neSruBlanketterDownloadUrl(fiscalYearId?: number): string {
+  return `${API_BASE}/reports/ne-bilaga/sru/blanketter${reportParams(fiscalYearId)}`;
+}
+
 // ===== Paperless-ngx =====
 
 export function getPaperlessStatus(): Promise<PaperlessStatusResponse> {

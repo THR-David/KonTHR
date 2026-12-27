@@ -10,6 +10,8 @@ import {
   getNeBilaga,
   getTrialBalance,
   getVatReport,
+  neSruBlanketterDownloadUrl,
+  neSruInfoDownloadUrl,
   vatEskdDownloadUrl,
 } from '../api/client';
 import { downloadCsv, formatSEK } from '../utils/templates';
@@ -755,7 +757,7 @@ export default function Reports({ initialTab, initialAccountId }: ReportsProps) 
                       </tr>
                       <tr>
                         <td className="py-3 font-mono text-xs text-zinc-500">Ruta 10</td>
-                        <td className="py-3 text-zinc-200">Utgående moms 25% (2610–2619)</td>
+                        <td className="py-3 text-zinc-200">Utgående moms 25% (2610–2613, 2616–2619)</td>
                         <td className="py-3 text-right font-mono text-zinc-100">
                           {formatSEK(vatReport.outgoingVat25)}
                         </td>
@@ -772,6 +774,35 @@ export default function Reports({ initialTab, initialAccountId }: ReportsProps) 
                         <td className="py-3 text-zinc-200">Utgående moms 6% (2630–2639)</td>
                         <td className="py-3 text-right font-mono text-zinc-100">
                           {formatSEK(vatReport.outgoingVat6)}
+                        </td>
+                      </tr>
+                      {vatReport.euGoodsPurchases > 0 && (
+                        <tr>
+                          <td className="py-3 font-mono text-xs text-indigo-400">Ruta 20</td>
+                          <td className="py-3 text-zinc-200">
+                            Inköp av varor från annat EU-land (4515–4519)
+                          </td>
+                          <td className="py-3 text-right font-mono text-zinc-100">
+                            {formatSEK(vatReport.euGoodsPurchases)}
+                          </td>
+                        </tr>
+                      )}
+                      <tr>
+                        <td className="py-3 font-mono text-xs text-indigo-400">Ruta 21</td>
+                        <td className="py-3 text-zinc-200">
+                          Inköp av tjänster från annat EU-land enligt huvudregeln (4531–4538)
+                        </td>
+                        <td className="py-3 text-right font-mono text-zinc-100">
+                          {formatSEK(vatReport.euServicesPurchases)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-3 font-mono text-xs text-indigo-400">Ruta 30</td>
+                        <td className="py-3 text-zinc-200">
+                          Utgående moms 25% på inköp i ruta 20–24 (omvänd skattskyldighet 2614–2615)
+                        </td>
+                        <td className="py-3 text-right font-mono text-zinc-100">
+                          {formatSEK(vatReport.euReverseChargeVat25)}
                         </td>
                       </tr>
                       <tr className="bg-zinc-800/30 font-semibold">
@@ -867,9 +898,32 @@ export default function Reports({ initialTab, initialAccountId }: ReportsProps) 
               <div className="py-12 text-center text-zinc-500 text-sm">Laddar NE-bilaga...</div>
             ) : neBilaga ? (
               <div className="space-y-8">
-                <div className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-200">
-                  Underlag för <strong>NE-bilagan (Förenklat årsbokslut K1)</strong> vid
-                  inkomstdeklaration för enskild näringsverksamhet hos Skatteverket.
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl bg-blue-500/10 border border-blue-500/20">
+                  <div className="text-xs text-blue-200 space-y-1">
+                    <div>
+                      Underlag för <strong>NE-bilagan (SKV 2161 — Förenklat årsbokslut K1)</strong>{' '}
+                      vid inkomstdeklaration för enskild näringsverksamhet.
+                    </div>
+                    <div className="text-blue-300/80">
+                      Ladda ner både <code className="text-blue-200">INFO.SRU</code> och{' '}
+                      <code className="text-blue-200">BLANKETTER.SRU</code> och ladda upp dem
+                      tillsammans under <strong>skatteverket.se → Filöverföring</strong>.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
+                    <a
+                      href={neSruInfoDownloadUrl(fyId)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition-colors"
+                    >
+                      <FileCode2 size={14} /> INFO.SRU
+                    </a>
+                    <a
+                      href={neSruBlanketterDownloadUrl(fyId)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition-colors"
+                    >
+                      <FileCode2 size={14} /> BLANKETTER.SRU
+                    </a>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -881,8 +935,9 @@ export default function Reports({ initialTab, initialAccountId }: ReportsProps) 
                       <tbody className="divide-y divide-zinc-800/50">
                         {neBilaga.balanceLines.map((l) => (
                           <tr key={l.boxCode}>
-                            <td className="py-2 font-mono text-xs text-blue-400 w-14">
-                              {l.boxCode}
+                            <td className="py-2 font-mono text-xs text-blue-400 w-24 whitespace-nowrap">
+                              {l.boxCode}{' '}
+                              <span className="text-zinc-600 text-[10px]">({l.sruCode})</span>
                             </td>
                             <td className="py-2 text-zinc-300">{l.label}</td>
                             <td className="py-2 text-right font-mono text-zinc-100">
@@ -905,8 +960,9 @@ export default function Reports({ initialTab, initialAccountId }: ReportsProps) 
                             key={l.boxCode}
                             className={l.boxCode === 'R11' ? 'bg-zinc-800/40 font-bold' : ''}
                           >
-                            <td className="py-2.5 font-mono text-xs text-emerald-400 w-14">
-                              {l.boxCode}
+                            <td className="py-2.5 font-mono text-xs text-emerald-400 w-24 whitespace-nowrap">
+                              {l.boxCode}{' '}
+                              <span className="text-zinc-600 text-[10px]">({l.sruCode})</span>
                             </td>
                             <td className="py-2.5 text-zinc-200">{l.label}</td>
                             <td className="py-2.5 text-right font-mono text-white">

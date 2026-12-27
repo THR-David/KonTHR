@@ -72,6 +72,9 @@ pub struct VatReport {
     pub outgoing_vat_25: f64,
     pub outgoing_vat_12: f64,
     pub outgoing_vat_6: f64,
+    pub eu_goods_purchases: f64,
+    pub eu_services_purchases: f64,
+    pub eu_reverse_charge_vat_25: f64,
     pub total_outgoing_vat: f64,
     pub incoming_vat: f64,
     pub net_vat: f64,
@@ -129,6 +132,7 @@ pub struct TrialBalance {
 #[serde(rename_all = "camelCase")]
 pub struct NeBilagaLine {
     pub box_code: String,
+    pub sru_code: String,
     pub label: String,
     pub amount: f64,
 }
@@ -757,10 +761,13 @@ impl<'a> ReportRepository<'a> {
     }
 
     /// Swedish VAT Declaration (Momsdeklaration) with accurate BAS account ranges
-    /// - 2610..=2619: Utgående moms 25% (credit = negative -> negate for positive VAT owed)
-    /// - 2620..=2629: Utgående moms 12%
-    /// - 2630..=2639: Utgående moms 6%
-    /// - 2640..=2649: Ingående moms (debit = positive)
+    /// - 2610..=2613, 2616..=2619: Utgående moms 25% (Ruta 10, credit = negative -> negate)
+    /// - 2614..=2615: Utgående moms omvänd skattskyldighet EU 25% (Ruta 30)
+    /// - 2620..=2629: Utgående moms 12% (Ruta 11)
+    /// - 2630..=2639: Utgående moms 6% (Ruta 12)
+    /// - 2640..=2649: Ingående moms (Ruta 48, incl. 2645 EU reverse-charge incoming VAT)
+    /// - 4515..=4519: Inköp av varor från annat EU-land (Ruta 20)
+    /// - 4531..=4538: Inköp av tjänster från annat EU-land enligt huvudregeln (Ruta 21)
     pub async fn vat_report(
         &self,
         fiscal_year_id: Option<i64>,
@@ -774,16 +781,20 @@ impl<'a> ReportRepository<'a> {
         let mut out_25: i64 = 0;
         let mut out_12: i64 = 0;
         let mut out_6: i64 = 0;
+        let mut eu_vat_25: i64 = 0;
         let mut in_vat: i64 = 0;
 
         let mut sales_25: i64 = 0;
         let mut sales_12: i64 = 0;
         let mut sales_6: i64 = 0;
         let mut sales_exempt: i64 = 0;
+        let mut eu_goods: i64 = 0;
+        let mut eu_services: i64 = 0;
 
         for (_, acc_num, _, _, amt) in txs {
             let ore = parse_sek_to_ore(&amt).unwrap_or(0);
             match acc_num {
+                2614 | 2615 => eu_vat_25 += -ore,
                 2610..=2619 => out_25 += -ore,
                 2620..=2629 => out_12 += -ore,
                 2630..=2639 => out_6 += -ore,
@@ -792,13 +803,14 @@ impl<'a> ReportRepository<'a> {
                 3002 | 3012 | 3042 => sales_12 += -ore,
                 3003 | 3013 | 3043 => sales_6 += -ore,
                 3004 | 3014 | 3044 => sales_exempt += -ore,
+                4515..=4519 => eu_goods += ore,
+                4531..=4538 => eu_services += ore,
                 _ => {}
             }
         }
 
-        // If user booked sales on non-standard 30xx accounts, fall back to implied base from VAT if sales_xx == 0
         let total_sales_base = sales_25 + sales_12 + sales_6;
-        let total_outgoing = out_25 + out_12 + out_6;
+        let total_outgoing = out_25 + out_12 + out_6 + eu_vat_25;
         let net_vat = total_outgoing - in_vat;
 
         Ok(VatReport {
@@ -812,13 +824,16 @@ impl<'a> ReportRepository<'a> {
             outgoing_vat_25: ore_to_f64(out_25),
             outgoing_vat_12: ore_to_f64(out_12),
             outgoing_vat_6: ore_to_f64(out_6),
+            eu_goods_purchases: ore_to_f64(eu_goods),
+            eu_services_purchases: ore_to_f64(eu_services),
+            eu_reverse_charge_vat_25: ore_to_f64(eu_vat_25),
             total_outgoing_vat: ore_to_f64(total_outgoing),
             incoming_vat: ore_to_f64(in_vat),
             net_vat: ore_to_f64(net_vat),
         })
     }
 
-    /// Swedish NE-bilaga / K1 Förenklat Årsbokslut summary for Enskild Firma
+    /// Swedish NE-bilaga / K1 Förenklat Årsbokslut summary (SKV 2161) for Enskild Firma
     pub async fn ne_bilaga_summary(&self, fiscal_year_id: Option<i64>) -> CoreResult<NeBilagaReport> {
         let mut combined: HashMap<i32, i64> = HashMap::new();
         for (_, (num, _, ore)) in self.load_opening_balances_ore(fiscal_year_id).await? {
@@ -840,82 +855,198 @@ impl<'a> ReportRepository<'a> {
             if negate { -s } else { s }
         };
 
-        // Balance sheet boxes (NE-bilaga B1–B16)
+        // Balance sheet boxes (SKV 2161 NE-bilaga B1–B16)
         let b1 = sum_range(1000, 1099, false); // Immateriella anläggningstillgångar
-        let b2 = sum_range(1100, 1199, false); // Byggnader och markanläggningar
-        let b3 = sum_range(1130, 1139, false); // Mark (already inside 11xx, let's separate cleanly below!)
-        let b2_buildings = sum_range(1100, 1129, false) + sum_range(1140, 1199, false);
+        let b2 = sum_range(1100, 1129, false) + sum_range(1140, 1199, false); // Byggnader och markanläggningar
+        let b3 = sum_range(1130, 1139, false); // Mark och andra tillgångar som inte får skrivas av
         let b4 = sum_range(1200, 1299, false); // Maskiner och inventarier
         let b5 = sum_range(1300, 1399, false); // Övriga anläggningstillgångar
         let b6 = sum_range(1400, 1499, false); // Varulager
         let b7 = sum_range(1500, 1599, false); // Kundfordringar
         let b8 = sum_range(1600, 1799, false); // Övriga fordringar
         let b9 = sum_range(1900, 1999, false); // Kassa och bank
-        let total_assets = b1 + b2_buildings + b3 + b4 + b5 + b6 + b7 + b8 + b9;
-        let _ = b2;
+        let total_assets = b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9;
 
-        // Income statement boxes (NE-bilaga R1–R11)
-        let r1 = sum_range(3000, 3799, true); // Försäljning och utfört arbete
-        let r2 = sum_range(3800, 3999, true); // Momsfria / övriga rörelseintäkter
+        // Income statement boxes (SKV 2161 NE-bilaga R1–R11)
+        let r1 = sum_range(3000, 3799, true); // Försäljning och utfört arbete samt övriga momspliktiga intäkter
+        let r2 = sum_range(3800, 3999, true); // Momsfria intäkter / övriga rörelseintäkter
+        let r4 = sum_range(8300, 8399, true); // Ränteintäkter m.m.
         let r5 = sum_range(4000, 4999, false); // Varor, material och tjänster
         let r6 = sum_range(5000, 6999, false); // Övriga externa kostnader
         let r7 = sum_range(7000, 7699, false); // Anställd personal
-        let r8 = sum_range(8300, 8399, true); // Ränteintäkter m.m.
-        let r9 = sum_range(8400, 8499, false); // Räntekostnader m.m.
-        let r10 = sum_range(7700, 7899, false); // Avskrivningar
+        let r8 = sum_range(8400, 8499, false); // Räntekostnader m.m.
+        let r9 = sum_range(7710, 7729, false) + sum_range(7820, 7829, false); // Avskrivningar byggnader
+        let r10 = sum_range(7730, 7799, false)
+            + sum_range(7810, 7819, false)
+            + sum_range(7830, 7899, false); // Avskrivningar maskiner, inventarier och immateriella
 
-        let accounting_result = r1 + r2 + r8 - r5 - r6 - r7 - r9 - r10;
+        let accounting_result = r1 + r2 + r4 - r5 - r6 - r7 - r8 - r9 - r10;
 
         let unclosed_result = -sum_range(3000, 8999, false);
         let b10 = sum_range(2000, 2099, true) + unclosed_result; // Eget kapital (inkl ej bokfört resultat)
-        let b11 = sum_range(2100, 2299, true); // Obeskattade reserver / Avsättningar
+        let b11 = sum_range(2100, 2199, true); // Obeskattade reserver
+        let b12 = sum_range(2200, 2299, true); // Avsättningar
         let b13 = sum_range(2300, 2399, true); // Låneskulder
-        let b14 = sum_range(2600, 2699, true); // Skatteskulder / Momsskuld
+        let b14 = sum_range(2500, 2699, true); // Skatteskulder / Momsskuld
         let b15 = sum_range(2440, 2449, true); // Leverantörsskulder
         let b16 = sum_range(2400, 2439, true)
-            + sum_range(2450, 2599, true)
+            + sum_range(2450, 2499, true)
             + sum_range(2700, 2999, true); // Övriga skulder
-        let total_eq_liab = b10 + b11 + b13 + b14 + b15 + b16;
+        let total_eq_liab = b10 + b11 + b12 + b13 + b14 + b15 + b16;
 
-        let line = |code: &str, label: &str, ore: i64| NeBilagaLine {
+        let line = |code: &str, sru: &str, label: &str, ore: i64| NeBilagaLine {
             box_code: code.to_string(),
+            sru_code: sru.to_string(),
             label: label.to_string(),
             amount: ore_to_f64(ore),
         };
 
         Ok(NeBilagaReport {
             balance_lines: vec![
-                line("B1", "Immateriella anläggningstillgångar (10xx)", b1),
-                line("B2", "Byggnader och markanläggningar (1100–1129, 1140–1199)", b2_buildings),
-                line("B3", "Mark och andra tillgångar som inte får skrivas av (113x)", b3),
-                line("B4", "Maskiner och inventarier (12xx)", b4),
-                line("B5", "Övriga anläggningstillgångar (13xx)", b5),
-                line("B6", "Varulager (14xx)", b6),
-                line("B7", "Kundfordringar (15xx)", b7),
-                line("B8", "Övriga fordringar (16xx–17xx)", b8),
-                line("B9", "Kassa och bank (19xx)", b9),
-                line("B10", "Eget kapital inkl. årets resultat (20xx)", b10),
-                line("B11", "Avsättningar och obeskattade reserver (21xx–22xx)", b11),
-                line("B13", "Låneskulder (23xx)", b13),
-                line("B14", "Moms- och skatteskulder (26xx)", b14),
-                line("B15", "Leverantörsskulder (244x)", b15),
-                line("B16", "Övriga skulder (24xx–29xx)", b16),
+                line("B1", "7200", "Immateriella anläggningstillgångar (10xx)", b1),
+                line("B2", "7210", "Byggnader och markanläggningar (1100–1129, 1140–1199)", b2),
+                line("B3", "7211", "Mark och andra tillgångar som inte får skrivas av (113x)", b3),
+                line("B4", "7212", "Maskiner och inventarier (12xx)", b4),
+                line("B5", "7213", "Övriga anläggningstillgångar (13xx)", b5),
+                line("B6", "7240", "Varulager (14xx)", b6),
+                line("B7", "7250", "Kundfordringar (15xx)", b7),
+                line("B8", "7260", "Övriga fordringar (16xx–17xx)", b8),
+                line("B9", "7280", "Kassa och bank (19xx)", b9),
+                line("B10", "7300", "Eget kapital inkl. årets resultat (20xx)", b10),
+                line("B11", "7320", "Obeskattade reserver (21xx)", b11),
+                line("B12", "7330", "Avsättningar (22xx)", b12),
+                line("B13", "7380", "Låneskulder (23xx)", b13),
+                line("B14", "7381", "Skatte- och momsskulder (25xx–26xx)", b14),
+                line("B15", "7382", "Leverantörsskulder (244x)", b15),
+                line("B16", "7383", "Övriga skulder (24xx, 27xx–29xx)", b16),
             ],
             income_lines: vec![
-                line("R1", "Försäljning och utfört arbete samt övriga momspliktiga intäkter (30–37xx)", r1),
-                line("R2", "Övriga rörelseintäkter (38–39xx)", r2),
-                line("R5", "Varor, material och tjänster (40–49xx)", r5),
-                line("R6", "Övriga externa kostnader (50–69xx)", r6),
-                line("R7", "Anställd personal (70–76xx)", r7),
-                line("R8", "Ränteintäkter m.m. (83xx)", r8),
-                line("R9", "Räntekostnader m.m. (84xx)", r9),
-                line("R10", "Avskrivningar och nedskrivningar (77–78xx)", r10),
-                line("R11", "Bokföringsmässigt resultat (före skattemässiga justeringar)", accounting_result),
+                line("R1", "7400", "Försäljning och utfört arbete samt övriga momspliktiga intäkter (30–37xx)", r1),
+                line("R2", "7401", "Momsfria intäkter / övriga rörelseintäkter (38–39xx)", r2),
+                line("R4", "7403", "Ränteintäkter m.m. (83xx)", r4),
+                line("R5", "7500", "Varor, material och tjänster (40–49xx)", r5),
+                line("R6", "7501", "Övriga externa kostnader (50–69xx)", r6),
+                line("R7", "7502", "Anställd personal (70–76xx)", r7),
+                line("R8", "7503", "Räntekostnader m.m. (84xx)", r8),
+                line("R9", "7504", "Avskrivningar och nedskrivningar byggnader (771–772, 782x)", r9),
+                line("R10", "7505", "Avskrivningar maskiner, inventarier och immateriella (773–779, 783–789x)", r10),
+                line("R11", "7440", "Bokfört resultat (före skattemässiga justeringar)", accounting_result),
             ],
             total_assets: ore_to_f64(total_assets),
             total_equity_and_liabilities: ore_to_f64(total_eq_liab),
             accounting_result: ore_to_f64(accounting_result),
         })
+    }
+
+    /// Encode UTF-8 text to ISO-8859-1 (Latin-1) bytes as required by Skatteverket SRU & eSKD specs.
+    fn encode_iso_8859_1(s: &str) -> Vec<u8> {
+        s.chars()
+            .map(|c| {
+                let cp = c as u32;
+                if cp <= 0xFF {
+                    cp as u8
+                } else {
+                    b'?'
+                }
+            })
+            .collect()
+    }
+
+    /// Generate official Skatteverket SRU files (INFO.SRU + BLANKETTER.SRU) for NE-bilaga (Enskild Firma).
+    /// Returns `(year_str, info_sru_iso8859_1_bytes, blanketter_sru_iso8859_1_bytes)`.
+    pub async fn generate_ne_sru_files(
+        &self,
+        fiscal_year_id: Option<i64>,
+    ) -> CoreResult<(String, Vec<u8>, Vec<u8>)> {
+        let fy_repo = crate::db::FiscalYearRepository::new(self.pool);
+        let fy = match fiscal_year_id {
+            Some(id) => fy_repo.get_by_id(id).await?,
+            None => fy_repo.get_active().await?.ok_or_else(|| {
+                CoreError::Validation("Inget aktivt räkenskapsår att exportera".to_string())
+            })?,
+        };
+
+        let ne = self.ne_bilaga_summary(Some(fy.id)).await?;
+        let settings = SettingsRepository::new(self.pool).get().await?;
+
+        let now = chrono::Utc::now();
+        let created_date = now.format("%Y%m%d").to_string();
+        let created_time = now.format("%H%M%S").to_string();
+
+        // Normalize personnummer / orgnr to 12 digits (YYYYMMDDXXXX) for Skatteverket SRU
+        let digits: String = settings
+            .org_number
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .collect();
+        let identity = if digits.len() == 12 {
+            digits
+        } else if digits.len() == 10 {
+            let yy: u32 = digits[0..2].parse().unwrap_or(80);
+            let century = if yy <= 30 { "20" } else { "19" };
+            format!("{}{}", century, digits)
+        } else {
+            "190001010000".to_string()
+        };
+
+        let fy_year = fy.end_date.get(0..4).unwrap_or("2025").to_string();
+        let start_compact = fy.start_date.replace('-', "");
+        let end_compact = fy.end_date.replace('-', "");
+
+        // 1. INFO.SRU
+        let mut info = String::new();
+        info.push_str("#DATABESKRIVNING_START\r\n");
+        info.push_str("#PRODUKT SRU\r\n");
+        info.push_str(&format!("#SKAPAD {} {}\r\n", created_date, created_time));
+        info.push_str(&format!("#PROGRAM KonTHR {}\r\n", env!("CARGO_PKG_VERSION")));
+        info.push_str("#FILNAMN BLANKETTER.SRU\r\n");
+        info.push_str("#DATABESKRIVNING_SLUT\r\n");
+        info.push_str("#MEDIELEV_START\r\n");
+        info.push_str(&format!("#ORGNR {}\r\n", identity));
+        if !settings.company_name.trim().is_empty() {
+            info.push_str(&format!("#NAMN {}\r\n", settings.company_name.trim()));
+        }
+        if !settings.address.trim().is_empty() {
+            info.push_str(&format!("#ADRESS {}\r\n", settings.address.trim()));
+        }
+        if !settings.postal_code.trim().is_empty() {
+            info.push_str(&format!("#POSTNR {}\r\n", settings.postal_code.trim()));
+        }
+        if !settings.city.trim().is_empty() {
+            info.push_str(&format!("#POSTORT {}\r\n", settings.city.trim()));
+        }
+        if !settings.email.trim().is_empty() {
+            info.push_str(&format!("#EMAIL {}\r\n", settings.email.trim()));
+        }
+        info.push_str("#MEDIELEV_SLUT\r\n");
+
+        // 2. BLANKETTER.SRU (NE-<YYYY>P4)
+        let mut bl = String::new();
+        bl.push_str(&format!("#BLANKETT NE-{}P4\r\n", fy_year));
+        bl.push_str(&format!(
+            "#IDENTITET {} {} {}\r\n",
+            identity, created_date, created_time
+        ));
+        if !settings.company_name.trim().is_empty() {
+            bl.push_str(&format!("#NAMN {}\r\n", settings.company_name.trim()));
+        }
+        bl.push_str(&format!("#UPPGIFT 7011 {}\r\n", start_compact));
+        bl.push_str(&format!("#UPPGIFT 7012 {}\r\n", end_compact));
+
+        for line in ne.balance_lines.iter().chain(ne.income_lines.iter()) {
+            let rounded = line.amount.round() as i64;
+            if rounded != 0 || line.box_code == "R11" {
+                bl.push_str(&format!("#UPPGIFT {} {}\r\n", line.sru_code, rounded));
+            }
+        }
+        bl.push_str("#BLANKETTSLUT\r\n");
+        bl.push_str("#FIL_SLUT\r\n");
+
+        Ok((
+            fy_year,
+            Self::encode_iso_8859_1(&info),
+            Self::encode_iso_8859_1(&bl),
+        ))
     }
 
     /// Generate official Skatteverket eSKD XML (v6.0) for uploading Momsdeklaration directly to skatteverket.se
@@ -933,8 +1064,11 @@ impl<'a> ReportRepository<'a> {
         let r10 = vat.outgoing_vat_25.floor() as i64;
         let r11 = vat.outgoing_vat_12.floor() as i64;
         let r12 = vat.outgoing_vat_6.floor() as i64;
+        let r20 = vat.eu_goods_purchases.floor() as i64;
+        let r21 = vat.eu_services_purchases.floor() as i64;
+        let r30 = vat.eu_reverse_charge_vat_25.floor() as i64;
         let r48 = vat.incoming_vat.floor() as i64;
-        let r49 = (r10 + r11 + r12) - r48;
+        let r49 = (r10 + r11 + r12 + r30) - r48;
 
         // Period YYYYMM (from end date of selected range, or YYYY12)
         let period = to_date
@@ -959,6 +1093,26 @@ impl<'a> ReportRepository<'a> {
             raw_org
         };
 
+        let mut eu_xml = String::new();
+        if r20 != 0 {
+            eu_xml.push_str(&format!(
+                "    <InkopVaruAnnatEg>{}</InkopVaruAnnatEg>\r\n",
+                r20
+            ));
+        }
+        if r21 != 0 {
+            eu_xml.push_str(&format!(
+                "    <InkopTjanstAnnatEg>{}</InkopTjanstAnnatEg>\r\n",
+                r21
+            ));
+        }
+        if r30 != 0 {
+            eu_xml.push_str(&format!(
+                "    <MomsInkopUtgHog>{}</MomsInkopUtgHog>\r\n",
+                r30
+            ));
+        }
+
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\r\n\
 <!DOCTYPE eSKDUpload PUBLIC \"-//Skatteverket, Sweden//DTD Skatteverket eSKDUpload-DTD Version 6.0//EN\" \"https://www.skatteverket.se/download/18.3f4496fd14864cc5ac99cb1/1415022101213/eSKDUpload_6p0.dtd\">\r\n\
@@ -970,11 +1124,12 @@ impl<'a> ReportRepository<'a> {
     <MomsUtgHog>{}</MomsUtgHog>\r\n\
     <MomsUtgMedel>{}</MomsUtgMedel>\r\n\
     <MomsUtgLag>{}</MomsUtgLag>\r\n\
+{}\
     <MomsIngAvdr>{}</MomsIngAvdr>\r\n\
     <MomsBetala>{}</MomsBetala>\r\n\
   </Moms>\r\n\
 </eSKDUpload>\r\n",
-            org_nr, period, r05, r10, r11, r12, r48, r49
+            org_nr, period, r05, r10, r11, r12, eu_xml, r48, r49
         );
 
         let filename = format!("momsdeklaration_{}.xml", period);
@@ -1207,5 +1362,110 @@ mod tests {
         let bs2026 = rep_repo.balance_sheet(Some(fy2026.id), None).await.unwrap();
         assert!(bs2026.is_balanced);
         assert_eq!(bs2026.total_assets, 110000.0);
+    }
+
+    #[tokio::test]
+    async fn test_eu_reverse_charge_vat_and_ne_sru_export() {
+        let pool = initialize_database("sqlite::memory:").await.unwrap();
+        let fy_repo = FiscalYearRepository::new(&pool);
+        let acc_repo = AccountRepository::new(&pool);
+        let ver_repo = VerifierRepository::new(&pool);
+        let rep_repo = ReportRepository::new(&pool);
+
+        let fy2025 = fy_repo
+            .create(NewFiscalYear {
+                start_date: "2025-01-01".to_string(),
+                end_date: "2025-12-31".to_string(),
+                description: "2025".to_string(),
+                is_active: true,
+            })
+            .await
+            .unwrap();
+
+        let bank = acc_repo.get_by_number(1930).await.unwrap();
+        let eu_svc = acc_repo.get_by_number(4535).await.unwrap();
+        let vat_eu_out = acc_repo.get_by_number(2614).await.unwrap();
+        let vat_eu_in = acc_repo.get_by_number(2645).await.unwrap();
+        let sales25 = acc_repo.get_by_number(3001).await.unwrap();
+        let vat_out25 = acc_repo.get_by_number(2611).await.unwrap();
+
+        // Standard Swedish sale: 10,000 + 2,500 VAT
+        ver_repo
+            .create_with_transactions(CreateVerifierWithTransactions {
+                series: "A".to_string(),
+                number: None,
+                transaction_date: NaiveDate::from_ymd_opt(2025, 4, 1).unwrap(),
+                description: "Svensk konsultintäkt".to_string(),
+                external_reference: None,
+                fiscal_year_id: Some(fy2025.id),
+                paperless_doc_id: None,
+                paperless_doc_title: None,
+                transactions: vec![
+                    NewVerifierLine { account_id: bank.id, amount: "12500.00".to_string(), description: None },
+                    NewVerifierLine { account_id: sales25.id, amount: "-10000.00".to_string(), description: None },
+                    NewVerifierLine { account_id: vat_out25.id, amount: "-2500.00".to_string(), description: None },
+                ],
+            })
+            .await
+            .unwrap();
+
+        // EU reverse-charge service purchase: 1,000 kr (Hetzner/Cloudflare) -> +250 on 2614 (Ruta 30) and +250 on 2645 (Ruta 48)
+        ver_repo
+            .create_with_transactions(CreateVerifierWithTransactions {
+                series: "A".to_string(),
+                number: None,
+                transaction_date: NaiveDate::from_ymd_opt(2025, 5, 1).unwrap(),
+                description: "Hetzner EU hosting".to_string(),
+                external_reference: None,
+                fiscal_year_id: Some(fy2025.id),
+                paperless_doc_id: None,
+                paperless_doc_title: None,
+                transactions: vec![
+                    NewVerifierLine { account_id: eu_svc.id, amount: "1000.00".to_string(), description: None },
+                    NewVerifierLine { account_id: vat_eu_in.id, amount: "250.00".to_string(), description: None },
+                    NewVerifierLine { account_id: vat_eu_out.id, amount: "-250.00".to_string(), description: None },
+                    NewVerifierLine { account_id: bank.id, amount: "-1000.00".to_string(), description: None },
+                ],
+            })
+            .await
+            .unwrap();
+
+        // Verify VAT report separates Ruta 10 (2,500) and Ruta 30 (250) with no double counting
+        let vat = rep_repo.vat_report(Some(fy2025.id), None, None).await.unwrap();
+        assert_eq!(vat.outgoing_vat_25, 2500.0);
+        assert_eq!(vat.eu_services_purchases, 1000.0);
+        assert_eq!(vat.eu_reverse_charge_vat_25, 250.0);
+        assert_eq!(vat.incoming_vat, 250.0);
+        assert_eq!(vat.total_outgoing_vat, 2750.0);
+        assert_eq!(vat.net_vat, 2500.0); // EU reverse charge nets to 0!
+
+        // Verify eSKD XML contains Ruta 21 & Ruta 30
+        let (_, xml) = rep_repo
+            .generate_vat_eskd_xml(Some(fy2025.id), None, None)
+            .await
+            .unwrap();
+        assert!(xml.contains("<InkopTjanstAnnatEg>1000</InkopTjanstAnnatEg>"));
+        assert!(xml.contains("<MomsInkopUtgHog>250</MomsInkopUtgHog>"));
+        assert!(xml.contains("<MomsBetala>2500</MomsBetala>"));
+
+        // Verify SRU export generates valid INFO.SRU & BLANKETTER.SRU
+        let (year, info_bytes, bl_bytes) = rep_repo
+            .generate_ne_sru_files(Some(fy2025.id))
+            .await
+            .unwrap();
+        assert_eq!(year, "2025");
+        let info_str: String = info_bytes.iter().map(|&b| b as char).collect();
+        let bl_str: String = bl_bytes.iter().map(|&b| b as char).collect();
+        assert!(info_str.contains("#DATABESKRIVNING_START"));
+        assert!(info_str.contains("#FILNAMN BLANKETTER.SRU"));
+        assert!(info_str.contains("#MEDIELEV_SLUT"));
+        assert!(bl_str.contains("#BLANKETT NE-2025P4"));
+        assert!(bl_str.contains("#UPPGIFT 7011 20250101"));
+        assert!(bl_str.contains("#UPPGIFT 7012 20251231"));
+        assert!(bl_str.contains("#UPPGIFT 7400 10000")); // R1 sales
+        assert!(bl_str.contains("#UPPGIFT 7500 1000")); // R5 EU service (4535)
+        assert!(bl_str.contains("#UPPGIFT 7440 9000")); // R11 net result
+        assert!(bl_str.contains("#BLANKETTSLUT"));
+        assert!(bl_str.contains("#FIL_SLUT"));
     }
 }

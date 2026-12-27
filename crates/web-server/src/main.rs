@@ -922,6 +922,44 @@ async fn book_vat_settlement(
     Ok(Json(ver))
 }
 
+async fn export_ne_sru_info(
+    State(state): State<AppState>,
+    Query(q): Query<FiscalYearQuery>,
+) -> Result<Response, AppError> {
+    let (_, info_bytes, _) = ReportRepository::new(&*state.pool)
+        .generate_ne_sru_files(q.fiscal_year_id)
+        .await?;
+    let mut resp = info_bytes.into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=iso-8859-1"),
+    );
+    resp.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"INFO.SRU\""),
+    );
+    Ok(resp)
+}
+
+async fn export_ne_sru_blanketter(
+    State(state): State<AppState>,
+    Query(q): Query<FiscalYearQuery>,
+) -> Result<Response, AppError> {
+    let (_, _, blanketter_bytes) = ReportRepository::new(&*state.pool)
+        .generate_ne_sru_files(q.fiscal_year_id)
+        .await?;
+    let mut resp = blanketter_bytes.into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=iso-8859-1"),
+    );
+    resp.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"BLANKETTER.SRU\""),
+    );
+    Ok(resp)
+}
+
 // ===== Bank CSV Reconciliation =====
 
 async fn bank_overview(
@@ -1550,6 +1588,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/reports/vat/eskd", get(export_vat_eskd))
         .route("/api/reports/vat/book-settlement", post(book_vat_settlement))
         .route("/api/reports/ne-bilaga", get(get_ne_bilaga))
+        .route("/api/reports/ne-bilaga/sru/info", get(export_ne_sru_info))
+        .route(
+            "/api/reports/ne-bilaga/sru/blanketter",
+            get(export_ne_sru_blanketter),
+        )
         // Bank CSV Reconciliation
         .route("/api/bank/overview", get(bank_overview))
         .route("/api/bank/import", post(bank_import_csv))

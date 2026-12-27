@@ -322,6 +322,9 @@ export interface VatReport {
   outgoingVat25: number;
   outgoingVat12: number;
   outgoingVat6: number;
+  euGoodsPurchases: number;
+  euServicesPurchases: number;
+  euReverseChargeVat25: number;
   totalOutgoingVat: number;
   incomingVat: number;
   netVat: number;
@@ -329,6 +332,7 @@ export interface VatReport {
 
 export interface NeBilagaLine {
   boxCode: string;
+  sruCode: string;
   label: string;
   amount: number;
 }
