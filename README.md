@@ -44,7 +44,7 @@ konthr-update
   - *Råbalans* (trial balance: IB, Debit, Credit, Change, UB)
   - *Momsrapport* (Skatteverket Ruta 05, 10, 11, 12, 48, 49 with period filter)
   - *NE-bilaga (K1)* summary (B1–B16 & R1–R11)
-- **Full `.tar.gz` Backups** — one-click download in the UI (`VACUUM INTO` SQLite snapshot + all local attachments) plus automatic nightly 03:00 cron backups in the LXC.
+- **Full `.tar.gz` Backup & 1-Click Web Restore** — download a complete backup (`VACUUM INTO` SQLite snapshot + all local attachments) or restore/migrate it straight into any KonTHR server in one click from the UI, plus automatic nightly 03:00 cron backups in the LXC.
 - **Optional Password Protection** — set `APP_PASSWORD` in `/etc/konthr.env` to enable HMAC-signed cookie authentication, or leave empty behind Tailscale / Authelia / LAN.
 
 ---

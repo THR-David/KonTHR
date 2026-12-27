@@ -229,6 +229,12 @@ export interface SieImportSummary {
   warnings: string[];
 }
 
+export interface BackupRestoreSummary {
+  fiscalYears: number;
+  verifiers: number;
+  attachmentsRestored: number;
+}
+
 export interface AccountBalanceItem {
   accountId: number;
   accountNumber: number;

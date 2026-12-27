@@ -3,6 +3,7 @@ import type {
   Attachment,
   AuthStatus,
   AutofillSuggestion,
+  BackupRestoreSummary,
   BalanceSheet,
   BankImportSummary,
   BankOverview,
@@ -301,6 +302,15 @@ export function sieExportUrl(fiscalYearId?: number): string {
 
 export function backupDownloadUrl(): string {
   return `${API_BASE}/backup`;
+}
+
+export function restoreBackupFile(file: File): Promise<BackupRestoreSummary> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiFetch<BackupRestoreSummary>('/backup/restore', {
+    method: 'POST',
+    body: formData,
+  });
 }
 
 // ===== Reports =====

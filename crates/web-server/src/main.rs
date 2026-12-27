@@ -5,7 +5,7 @@ mod paperless;
 use auth::{auth_status, login, logout, require_auth_middleware, AuthConfig};
 use autofill::{suggest_verifier_from_paperless, AutofillSuggestion};
 use axum::{
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, FromRef, Multipart, Path, Query, State},
     http::{header, HeaderValue, StatusCode},
     middleware,
     response::{IntoResponse, Response},
@@ -43,16 +43,38 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use tokio::io::AsyncWriteExt;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::{info, warn};
+
+#[derive(Clone)]
+struct SharedState {
+    pool_slot: Arc<RwLock<SqlitePool>>,
+    restore_lock: Arc<tokio::sync::Mutex<()>>,
+    database_url: String,
+    db_file_path: PathBuf,
+    http_client: reqwest::Client,
+    data_dir: PathBuf,
+}
 
 #[derive(Clone)]
 struct AppState {
     pool: Arc<SqlitePool>,
     http_client: reqwest::Client,
     data_dir: PathBuf,
+}
+
+impl FromRef<SharedState> for AppState {
+    fn from_ref(shared: &SharedState) -> Self {
+        let pool = shared.pool_slot.read().unwrap().clone();
+        Self {
+            pool: Arc::new(pool),
+            http_client: shared.http_client.clone(),
+            data_dir: shared.data_dir.clone(),
+        }
+    }
 }
 
 struct AppError(anyhow::Error);
@@ -1433,6 +1455,245 @@ async fn download_db_backup(State(state): State<AppState>) -> Result<Response, A
     Ok(resp)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupRestoreSummary {
+    fiscal_years: i64,
+    verifiers: i64,
+    attachments_restored: usize,
+}
+
+fn count_files_recursive(dir: &std::path::Path) -> usize {
+    let mut count = 0;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                count += count_files_recursive(&p);
+            } else {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+async fn restore_backup(
+    State(shared): State<SharedState>,
+    mut multipart: Multipart,
+) -> Result<Json<BackupRestoreSummary>, AppError> {
+    let _guard = shared.restore_lock.lock().await;
+
+    let abs_data_dir = tokio::fs::canonicalize(&shared.data_dir).await?;
+    let job_id = uuid::Uuid::new_v4();
+    let tmp_root = abs_data_dir.join("tmp");
+    tokio::fs::create_dir_all(&tmp_root).await?;
+
+    let upload_path = tmp_root.join(format!("restore_upload_{}", job_id));
+    let stage_dir = tmp_root.join(format!("restore_stage_{}", job_id));
+
+    let mut orig_filename = String::new();
+    let mut uploaded_bytes: u64 = 0;
+
+    while let Some(mut field) = multipart.next_field().await? {
+        if field.name() == Some("file") {
+            orig_filename = field.file_name().unwrap_or("backup.tar.gz").to_string();
+            let mut out = tokio::fs::File::create(&upload_path).await?;
+            while let Some(chunk) = field.chunk().await? {
+                uploaded_bytes += chunk.len() as u64;
+                out.write_all(&chunk).await?;
+            }
+            out.flush().await?;
+            break;
+        }
+    }
+
+    if uploaded_bytes == 0 {
+        let _ = tokio::fs::remove_file(&upload_path).await;
+        return Err(anyhow::anyhow!("Ingen backup-fil uppladdad").into());
+    }
+
+    // Detect raw SQLite .db vs .tar.gz archive
+    let mut magic = [0u8; 16];
+    let is_raw_sqlite = if let Ok(mut f) = std::fs::File::open(&upload_path) {
+        use std::io::Read;
+        f.read_exact(&mut magic).is_ok() && &magic == b"SQLite format 3\0"
+    } else {
+        false
+    };
+
+    tokio::fs::create_dir_all(&stage_dir).await?;
+    let mut staged_db = stage_dir.join("bokforing.db");
+    let mut staged_attachments: Option<PathBuf> = None;
+
+    if is_raw_sqlite || orig_filename.to_lowercase().ends_with(".db") {
+        tokio::fs::copy(&upload_path, &staged_db).await?;
+    } else {
+        // Validate archive entries against path traversal before extracting
+        let list_out = tokio::process::Command::new("tar")
+            .arg("-tzf")
+            .arg(&upload_path)
+            .output()
+            .await?;
+        if !list_out.status.success() {
+            let _ = tokio::fs::remove_file(&upload_path).await;
+            let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+            return Err(anyhow::anyhow!(
+                "Ogiltigt arkivformat — förväntade en .tar.gz-backup från KonTHR eller en .db-fil"
+            )
+            .into());
+        }
+        let listing = String::from_utf8_lossy(&list_out.stdout);
+        for line in listing.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('/') || trimmed.split('/').any(|seg| seg == "..") {
+                let _ = tokio::fs::remove_file(&upload_path).await;
+                let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+                return Err(anyhow::anyhow!("Ogiltig sökväg i backup-arkivet").into());
+            }
+        }
+
+        let extract_status = tokio::process::Command::new("tar")
+            .arg("--no-same-owner")
+            .arg("--no-same-permissions")
+            .arg("-xzf")
+            .arg(&upload_path)
+            .arg("-C")
+            .arg(&stage_dir)
+            .status()
+            .await?;
+
+        if !extract_status.success() {
+            let _ = tokio::fs::remove_file(&upload_path).await;
+            let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+            return Err(anyhow::anyhow!("Kunde inte packa upp backup-arkivet").into());
+        }
+
+        // Locate bokforing.db (either at root or one folder deep)
+        if !staged_db.exists() {
+            let mut found = None;
+            if let Ok(entries) = std::fs::read_dir(&stage_dir) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("bokforing.db");
+                    if candidate.exists() {
+                        found = Some(candidate);
+                        let att = entry.path().join("attachments");
+                        if att.is_dir() {
+                            staged_attachments = Some(att);
+                        }
+                        break;
+                    }
+                }
+            }
+            if let Some(f) = found {
+                staged_db = f;
+            } else {
+                let _ = tokio::fs::remove_file(&upload_path).await;
+                let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+                return Err(anyhow::anyhow!("Hittade ingen bokforing.db i backup-arkivet").into());
+            }
+        } else {
+            let att = stage_dir.join("attachments");
+            if att.is_dir() {
+                staged_attachments = Some(att);
+            }
+        }
+    }
+
+    let _ = tokio::fs::remove_file(&upload_path).await;
+
+    // Validate & auto-migrate staged database BEFORE touching live data
+    let staged_url = format!("sqlite:{}", staged_db.to_string_lossy());
+    let check_pool = match initialize_database(&staged_url).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+            return Err(anyhow::anyhow!("Backup-databasen kunde inte verifieras: {}", e).into());
+        }
+    };
+
+    let (fiscal_years,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM fiscal_years")
+        .fetch_one(&check_pool)
+        .await
+        .unwrap_or((0,));
+    let (verifiers,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM verifiers")
+        .fetch_one(&check_pool)
+        .await
+        .unwrap_or((0,));
+
+    // Checkpoint WAL on staged DB so all migrated data lives in the single bokforing.db file
+    let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(&check_pool)
+        .await;
+    check_pool.close().await;
+
+    // Keep a safety pre-restore snapshot of the previous DB on disk
+    let live_db = &shared.db_file_path;
+    if live_db.exists() {
+        let safety_copy = tmp_root.join(format!(
+            "pre_restore_{}.db",
+            Utc::now().format("%Y%m%d_%H%M%S")
+        ));
+        let _ = tokio::fs::copy(live_db, &safety_copy).await;
+    }
+
+    // Close existing SQLite pool cleanly so no connections hold old inode
+    let old_pool = shared.pool_slot.read().unwrap().clone();
+    old_pool.close().await;
+
+    // Remove WAL/SHM sidecar files before swapping live DB
+    let wal_path = PathBuf::from(format!("{}-wal", live_db.to_string_lossy()));
+    let shm_path = PathBuf::from(format!("{}-shm", live_db.to_string_lossy()));
+    let _ = tokio::fs::remove_file(&wal_path).await;
+    let _ = tokio::fs::remove_file(&shm_path).await;
+
+    if let Some(parent) = live_db.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::copy(&staged_db, live_db).await?;
+
+    // Swap attachments directory if present in backup
+    let mut attachments_restored = 0usize;
+    if let Some(ref src_att) = staged_attachments {
+        attachments_restored = count_files_recursive(src_att);
+        let live_att = abs_data_dir.join("attachments");
+        let prev_att = tmp_root.join(format!("attachments_prev_{}", job_id));
+        if live_att.exists() {
+            let _ = tokio::fs::rename(&live_att, &prev_att).await;
+        }
+        if tokio::fs::rename(src_att, &live_att).await.is_err() {
+            tokio::fs::create_dir_all(&live_att).await?;
+            let _ = tokio::process::Command::new("cp")
+                .arg("-a")
+                .arg(format!("{}/.", src_att.to_string_lossy()))
+                .arg(&live_att)
+                .status()
+                .await;
+        }
+        let _ = tokio::fs::remove_dir_all(&prev_att).await;
+    }
+
+    let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+
+    // Open fresh SQLite pool against the restored DB and hot-swap it into SharedState
+    let new_pool = initialize_database(&shared.database_url).await?;
+    {
+        let mut slot = shared.pool_slot.write().unwrap();
+        *slot = new_pool;
+    }
+
+    info!(
+        "Backup restored successfully: {} fiscal years, {} verifiers, {} attachment files",
+        fiscal_years, verifiers, attachments_restored
+    );
+
+    Ok(Json(BackupRestoreSummary {
+        fiscal_years,
+        verifiers,
+        attachments_restored,
+    }))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -1475,8 +1736,17 @@ async fn main() -> anyhow::Result<()> {
         info!("Running without built-in password auth (set APP_PASSWORD to enable)");
     }
 
-    let state = AppState {
-        pool: Arc::new(pool),
+    let db_file_path = db_url
+        .strip_prefix("sqlite:")
+        .map(|s| s.split('?').next().unwrap_or(s))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.join("bokforing.db"));
+
+    let shared = SharedState {
+        pool_slot: Arc::new(RwLock::new(pool)),
+        restore_lock: Arc::new(tokio::sync::Mutex::new(())),
+        database_url: db_url,
+        db_file_path,
         http_client: build_http_client(),
         data_dir,
     };
@@ -1643,12 +1913,18 @@ async fn main() -> anyhow::Result<()> {
         // Backup
         .route("/api/backup", get(download_backup))
         .route("/api/backup/db", get(download_db_backup))
-        .with_state(state);
+        .layer(DefaultBodyLimit::max(50 * 1024 * 1024)) // 50 MB for large SIE files / PDFs
+        .with_state(shared.clone());
+
+    let restore_router = Router::new()
+        .route("/api/backup/restore", post(restore_backup))
+        .layer(DefaultBodyLimit::max(512 * 1024 * 1024)) // 512 MB for full backups with PDFs
+        .with_state(shared);
 
     let mut app = Router::new()
         .merge(auth_router)
         .merge(api_router)
-        .layer(DefaultBodyLimit::max(50 * 1024 * 1024)) // 50 MB for large SIE files / PDFs
+        .merge(restore_router)
         .layer(middleware::from_fn_with_state(
             auth,
             require_auth_middleware,

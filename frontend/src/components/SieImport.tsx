@@ -4,9 +4,10 @@ import {
   backupDownloadUrl,
   getFiscalYears,
   importSieFile,
+  restoreBackupFile,
   sieExportUrl,
 } from '../api/client';
-import type { SieImportSummary } from '../types/models';
+import type { BackupRestoreSummary, SieImportSummary } from '../types/models';
 import {
   Upload,
   Download,
@@ -14,6 +15,7 @@ import {
   CheckCircle2,
   AlertCircle,
   FileCode2,
+  RotateCcw,
 } from 'lucide-react';
 
 export default function SieImport() {
@@ -22,6 +24,19 @@ export default function SieImport() {
   const [importResult, setImportResult] = useState<SieImportSummary | null>(null);
   const [exportFyId, setExportFyId] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [backupFile, setBackupFile] = useState<File | null>(null);
+  const [restoreResult, setRestoreResult] = useState<BackupRestoreSummary | null>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
+  const restoreMutation = useMutation({
+    mutationFn: restoreBackupFile,
+    onSuccess: (summary) => {
+      setRestoreResult(summary);
+      setBackupFile(null);
+      queryClient.invalidateQueries();
+    },
+  });
 
   const { data: fiscalYears = [] } = useQuery({
     queryKey: ['fiscalYears'],
@@ -199,6 +214,87 @@ export default function SieImport() {
               <Database size={16} />
               Ladda ner komplett backup (.tar.gz)
             </a>
+
+            <div className="pt-4 border-t border-zinc-800 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                  <RotateCcw size={14} className="text-amber-400" />
+                  Importera / Återställ komplett backup
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Ersätter nuvarande databas och bilagor med innehållet från en{' '}
+                  <code className="text-zinc-300">.tar.gz</code>-backup (eller{' '}
+                  <code className="text-zinc-300">.db</code>-fil). Perfekt vid flytt till ny
+                  server/LXC.
+                </p>
+              </div>
+
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept=".tar.gz,.tgz,.gz,.db"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    setBackupFile(f);
+                    setRestoreResult(null);
+                    restoreMutation.reset();
+                  }
+                }}
+                className="hidden"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => backupInputRef.current?.click()}
+                  className="flex-1 py-2 px-3 bg-zinc-950/60 hover:bg-zinc-800 border border-dashed border-zinc-700 hover:border-amber-500/60 rounded-xl text-xs text-zinc-300 text-left truncate transition-colors"
+                >
+                  {backupFile
+                    ? `${backupFile.name} (${(backupFile.size / (1024 * 1024)).toFixed(1)} MB)`
+                    : 'Välj konthr_backup_*.tar.gz (eller .db)...'}
+                </button>
+
+                {backupFile && (
+                  <button
+                    type="button"
+                    disabled={restoreMutation.isPending}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          `Återställa backup "${backupFile.name}"? Detta ersätter nuvarande databas och alla bilagor på denna server.`,
+                        )
+                      ) {
+                        restoreMutation.mutate(backupFile);
+                      }
+                    }}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors shrink-0"
+                  >
+                    {restoreMutation.isPending ? 'Återställer...' : 'Återställ backup'}
+                  </button>
+                )}
+              </div>
+
+              {restoreResult && (
+                <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3.5 text-xs text-emerald-200 space-y-1">
+                  <div className="flex items-center gap-2 font-semibold text-emerald-400">
+                    <CheckCircle2 size={15} /> Backup återställd!
+                  </div>
+                  <div>
+                    <strong>{restoreResult.fiscalYears}</strong> räkenskapsår,{' '}
+                    <strong>{restoreResult.verifiers}</strong> verifikat och{' '}
+                    <strong>{restoreResult.attachmentsRestored}</strong> bilagefiler laddades in.
+                  </div>
+                </div>
+              )}
+
+              {restoreMutation.isError && (
+                <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3 flex items-start gap-2 text-xs text-red-300">
+                  <AlertCircle size={15} className="text-red-400 shrink-0 mt-0.5" />
+                  <span>{String(restoreMutation.error)}</span>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
