@@ -11,6 +11,7 @@ import type {
   CreateVerifierWithTransactions,
   Customer,
   FiscalYear,
+  FiscalYearClosingStatus,
   GeneralLedger,
   IncomeStatement,
   Invoice,
@@ -241,6 +242,18 @@ export function carryForwardBalances(
   toId: number,
 ): Promise<{ transferredAccounts: number }> {
   return apiFetch(`/fiscal-years/${fromId}/carry-forward/${toId}`, { method: 'POST' });
+}
+
+export function getFiscalYearClosingStatus(id: number): Promise<FiscalYearClosingStatus> {
+  return apiFetch<FiscalYearClosingStatus>(`/fiscal-years/${id}/closing-status`);
+}
+
+export function bookYearEndResult(id: number): Promise<Verifier> {
+  return apiFetch<Verifier>(`/fiscal-years/${id}/book-result`, { method: 'POST' });
+}
+
+export function rolloverNewYearEquity(id: number): Promise<Verifier> {
+  return apiFetch<Verifier>(`/fiscal-years/${id}/rollover-equity`, { method: 'POST' });
 }
 
 export function deleteFiscalYear(id: number): Promise<void> {

@@ -188,6 +188,25 @@ export interface NewFiscalYear {
   isActive?: boolean;
 }
 
+export interface ClosingAccountItem {
+  accountNumber: number;
+  accountName: string;
+  balance: number;
+}
+
+export interface FiscalYearClosingStatus {
+  fiscalYear: FiscalYear;
+  verifierCount: number;
+  unbalancedVerifiers: number;
+  openVatAccounts: ClosingAccountItem[];
+  unbookedMileageCount: number;
+  fixedAssets: ClosingAccountItem[];
+  netIncome: number;
+  booked8999: number;
+  resultAlreadyBooked: boolean;
+  equitySubAccounts: ClosingAccountItem[];
+}
+
 export interface OpeningBalanceWithAccount {
   id: number;
   fiscalYearId: number;

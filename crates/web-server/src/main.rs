@@ -15,7 +15,8 @@ use axum::{
 use bookkeeping_core::{
     db::{
         initialize_database, AccountRepository, AttachmentRepository, BalanceSheet,
-        BankImportSummary, BankOverview, BankRepository, CustomerRepository, FiscalYearRepository,
+        BankImportSummary, BankOverview, BankRepository, CustomerRepository,
+        FiscalYearClosingStatus, FiscalYearRepository,
         GeneralLedger, IncomeStatement, InvoiceRepository, MileageRepository, MileageTrip,
         MonthlyPoint, NeBilagaReport, NewMileageTrip, OpeningBalanceRepository, ReportRepository,
         SettingsRepository, TemplateRepository, TransactionRepository, TrialBalance, VatReport,
@@ -660,6 +661,39 @@ async fn carry_forward_balances(
     Ok(Json(CarryForwardResponse {
         transferred_accounts,
     }))
+}
+
+async fn get_fiscal_year_closing_status(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<FiscalYearClosingStatus>, AppError> {
+    Ok(Json(
+        FiscalYearRepository::new(&*state.pool)
+            .closing_status(id)
+            .await?,
+    ))
+}
+
+async fn book_year_end_result(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Verifier>, AppError> {
+    Ok(Json(
+        FiscalYearRepository::new(&*state.pool)
+            .book_year_end_result(id)
+            .await?,
+    ))
+}
+
+async fn rollover_new_year_equity(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Verifier>, AppError> {
+    Ok(Json(
+        FiscalYearRepository::new(&*state.pool)
+            .rollover_new_year_equity(id)
+            .await?,
+    ))
 }
 
 async fn update_fiscal_year(
@@ -1480,6 +1514,18 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/fiscal-years/:id", delete(delete_fiscal_year))
         .route("/api/fiscal-years/:id/activate", post(set_active_fiscal_year))
         .route("/api/fiscal-years/:id/close", post(close_fiscal_year))
+        .route(
+            "/api/fiscal-years/:id/closing-status",
+            get(get_fiscal_year_closing_status),
+        )
+        .route(
+            "/api/fiscal-years/:id/book-result",
+            post(book_year_end_result),
+        )
+        .route(
+            "/api/fiscal-years/:id/rollover-equity",
+            post(rollover_new_year_equity),
+        )
         .route(
             "/api/fiscal-years/:from_id/carry-forward/:to_id",
             post(carry_forward_balances),
