@@ -1,0 +1,525 @@
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  createVerifierFull,
+  getAccounts,
+  getActiveFiscalYear,
+  getNextVerifierNumber,
+  getPaperlessDocuments,
+  getPaperlessStatus,
+  uploadAttachment,
+} from '../api/client';
+import type { NewVerifierLine, PaperlessDocumentItem } from '../types/models';
+import { TransactionEntry } from './TransactionEntry';
+import { SWEDISH_TEMPLATES, buildTemplateLines } from '../utils/templates';
+import {
+  X,
+  AlertCircle,
+  Loader2,
+  Sparkles,
+  Receipt,
+  Paperclip,
+  Search,
+  Check,
+} from 'lucide-react';
+import clsx from 'clsx';
+
+interface VerifierBookingFormProps {
+  initialPaperlessDoc?: PaperlessDocumentItem | null;
+  onSuccess: () => void;
+  onCancel?: () => void;
+  embedded?: boolean;
+}
+
+export function VerifierBookingForm({
+  initialPaperlessDoc,
+  onSuccess,
+  onCancel,
+  embedded = false,
+}: VerifierBookingFormProps) {
+  const queryClient = useQueryClient();
+
+  const { data: activeFy } = useQuery({
+    queryKey: ['activeFiscalYear'],
+    queryFn: getActiveFiscalYear,
+  });
+
+  const { data: accounts = [] } = useQuery({
+    queryKey: ['accounts'],
+    queryFn: () => getAccounts(false),
+  });
+
+  const { data: paperlessStatus } = useQuery({
+    queryKey: ['paperlessStatus'],
+    queryFn: getPaperlessStatus,
+    retry: false,
+  });
+
+  const [series, setSeries] = useState('A');
+  const [transactionDate, setTransactionDate] = useState(
+    initialPaperlessDoc?.createdDate || new Date().toISOString().split('T')[0],
+  );
+  const [description, setDescription] = useState(
+    initialPaperlessDoc
+      ? [initialPaperlessDoc.correspondentName, initialPaperlessDoc.title]
+          .filter(Boolean)
+          .join(' — ')
+      : '',
+  );
+  const [externalReference, setExternalReference] = useState('');
+  const [transactions, setTransactions] = useState<NewVerifierLine[]>([]);
+
+  // Quick Swedish template state
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('purchase_25');
+  const [templateAmount, setTemplateAmount] = useState('');
+  const [templateCounterAccId, setTemplateCounterAccId] = useState<number>(0);
+
+  // Linked Paperless doc & optional local file
+  const [linkedDoc, setLinkedDoc] = useState<{ id: number; title: string } | null>(
+    initialPaperlessDoc
+      ? { id: initialPaperlessDoc.id, title: initialPaperlessDoc.title }
+      : null,
+  );
+  const [showPaperlessPicker, setShowPaperlessPicker] = useState(false);
+  const [paperlessSearch, setPaperlessSearch] = useState('');
+  const [localFile, setLocalFile] = useState<File | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialPaperlessDoc) {
+      setTransactionDate(
+        initialPaperlessDoc.createdDate || new Date().toISOString().split('T')[0],
+      );
+      setDescription(
+        [initialPaperlessDoc.correspondentName, initialPaperlessDoc.title]
+          .filter(Boolean)
+          .join(' — '),
+      );
+      setLinkedDoc({ id: initialPaperlessDoc.id, title: initialPaperlessDoc.title });
+    }
+  }, [initialPaperlessDoc]);
+
+  const { data: nextNumber } = useQuery({
+    queryKey: ['nextVerifierNumber', series, activeFy?.id],
+    queryFn: () => getNextVerifierNumber(series, activeFy?.id),
+  });
+
+  const { data: paperlessDocs } = useQuery({
+    queryKey: ['paperlessPicker', paperlessSearch],
+    queryFn: () =>
+      getPaperlessDocuments({ query: paperlessSearch || undefined, unbookedOnly: false }),
+    enabled: showPaperlessPicker && !!paperlessStatus?.connected,
+  });
+
+  const applyTemplate = () => {
+    const tpl = SWEDISH_TEMPLATES.find((t) => t.id === selectedTemplateId);
+    if (!tpl || !templateAmount) return;
+    const lines = buildTemplateLines(
+      tpl,
+      templateAmount,
+      accounts,
+      templateCounterAccId || undefined,
+    );
+    if (lines.length > 0) {
+      setTransactions(lines);
+      setValidationError(null);
+    }
+  };
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const created = await createVerifierFull({
+        series,
+        transactionDate,
+        description,
+        externalReference: externalReference.trim() || null,
+        fiscalYearId: activeFy?.id ?? null,
+        paperlessDocId: linkedDoc?.id ?? null,
+        paperlessDocTitle: linkedDoc?.title ?? null,
+        transactions,
+      });
+
+      if (localFile) {
+        await uploadAttachment(created.verifier.id, localFile);
+      }
+      return created;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['verifiers'] });
+      queryClient.invalidateQueries({ queryKey: ['incomeStatement'] });
+      queryClient.invalidateQueries({ queryKey: ['balanceSheet'] });
+      queryClient.invalidateQueries({ queryKey: ['monthlyOverview'] });
+      queryClient.invalidateQueries({ queryKey: ['accountBalances'] });
+      queryClient.invalidateQueries({ queryKey: ['paperlessDocuments'] });
+      queryClient.invalidateQueries({ queryKey: ['paperlessUnbookedPreview'] });
+      setDescription('');
+      setExternalReference('');
+      setTemplateAmount('');
+      setTransactions([]);
+      setLocalFile(null);
+      if (!initialPaperlessDoc) setLinkedDoc(null);
+      onSuccess();
+    },
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setValidationError(null);
+
+    if (!description.trim()) {
+      setValidationError('Ange en beskrivning för verifikatet.');
+      return;
+    }
+    if (transactions.length < 2) {
+      setValidationError('Lägg till minst två konteringsrader (eller använd en snabbmall).');
+      return;
+    }
+    if (transactions.some((t) => !t.accountId)) {
+      setValidationError('Alla rader måste ha ett valt BAS-konto.');
+      return;
+    }
+    const balanceOre = transactions.reduce((sum, t) => {
+      const val = parseFloat(t.amount.replace(',', '.'));
+      return sum + (isFinite(val) ? Math.round(val * 100) : 0);
+    }, 0);
+    if (balanceOre !== 0) {
+      setValidationError(
+        `Debet och kredit balanserar inte (differens ${(balanceOre / 100).toFixed(2)} SEK).`,
+      );
+      return;
+    }
+    mutation.mutate();
+  };
+
+  const selectedTemplate = SWEDISH_TEMPLATES.find((t) => t.id === selectedTemplateId);
+  const counterAccounts = accounts.filter((a) => {
+    if (!selectedTemplate) return true;
+    if (selectedTemplate.direction === 'purchase') return a.accountNumber >= 4000;
+    if (selectedTemplate.direction === 'sale') return a.accountNumber >= 3000 && a.accountNumber < 4000;
+    return a.accountNumber >= 2000 && a.accountNumber < 2100;
+  });
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-5">
+      {/* Header fields */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+            Serie
+          </label>
+          <select
+            value={series}
+            onChange={(e) => setSeries(e.target.value)}
+            className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white focus:outline-none focus:border-blue-500"
+          >
+            <option value="A">A — Allmän</option>
+            <option value="KI">KI — Leverantör</option>
+            <option value="KU">KU — Kundfaktura</option>
+            <option value="B">B — Bank</option>
+          </select>
+          {nextNumber !== undefined && (
+            <p className="mt-1 text-[11px] text-zinc-500">
+              Nästa nr: <span className="font-mono text-blue-400">{series}{nextNumber}</span>
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+            Bokföringsdatum
+          </label>
+          <input
+            type="date"
+            value={transactionDate}
+            onChange={(e) => setTransactionDate(e.target.value)}
+            required
+            className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white focus:outline-none focus:border-blue-500 [color-scheme:dark]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+            Extern ref <span className="text-zinc-600 normal-case">(valfri)</span>
+          </label>
+          <input
+            type="text"
+            value={externalReference}
+            onChange={(e) => setExternalReference(e.target.value)}
+            placeholder="Fakturanr / kvittonr"
+            className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+          Beskrivning (verifikationstext)
+        </label>
+        <input
+          type="text"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="t.ex. Inköp verktyg Bauhaus, Konsultarvode kund X..."
+          required
+          className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+        />
+      </div>
+
+      {/* Swedish Quick Template Helper */}
+      <div className="p-4 rounded-xl bg-blue-500/5 border border-blue-500/20 space-y-3">
+        <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider">
+          <Sparkles size={14} />
+          Snabbkontering (Enskild Firma)
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <select
+            value={selectedTemplateId}
+            onChange={(e) => {
+              setSelectedTemplateId(e.target.value);
+              setTemplateCounterAccId(0);
+            }}
+            className="sm:col-span-4 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
+          >
+            {SWEDISH_TEMPLATES.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={templateCounterAccId}
+            onChange={(e) => setTemplateCounterAccId(Number(e.target.value))}
+            className="sm:col-span-4 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-blue-500"
+          >
+            <option value={0}>
+              Standardkonto ({selectedTemplate?.defaultCounterAccount})
+            </option>
+            {counterAccounts.slice(0, 120).map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.accountNumber} — {a.name}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="number"
+            step="0.01"
+            min="0"
+            value={templateAmount}
+            onChange={(e) => setTemplateAmount(e.target.value)}
+            placeholder="Total inkl. moms"
+            className="sm:col-span-2 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-xs text-right font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+          />
+
+          <button
+            type="button"
+            onClick={applyTemplate}
+            disabled={!templateAmount}
+            className="sm:col-span-2 px-3 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white rounded-lg text-xs font-semibold transition-colors"
+          >
+            Fyll i rader
+          </button>
+        </div>
+        {selectedTemplate && (
+          <p className="text-[11px] text-zinc-500">{selectedTemplate.description}</p>
+        )}
+      </div>
+
+      {/* Transaction Rows */}
+      <div>
+        <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+          Kontering
+        </label>
+        <TransactionEntry
+          accounts={accounts}
+          transactions={transactions}
+          onTransactionsChange={setTransactions}
+        />
+      </div>
+
+      {/* Underlag: Paperless-ngx Link & Local Upload */}
+      {!embedded && (
+        <div className="p-4 rounded-xl bg-zinc-800/40 border border-zinc-800 space-y-3">
+          <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+            Underlag / Kvitto
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {linkedDoc ? (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs">
+                <Receipt size={14} />
+                <span>
+                  Paperless #{linkedDoc.id}: {linkedDoc.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLinkedDoc(null)}
+                  className="hover:text-white ml-1"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            ) : paperlessStatus?.connected ? (
+              <button
+                type="button"
+                onClick={() => setShowPaperlessPicker(true)}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition-colors"
+              >
+                <Receipt size={14} className="text-emerald-400" />
+                Koppla kvitto från Paperless-ngx
+              </button>
+            ) : null}
+
+            <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 cursor-pointer transition-colors">
+              <Paperclip size={14} className="text-blue-400" />
+              <span>{localFile ? localFile.name : 'Ladda upp fil (PDF/bild)'}</span>
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp"
+                className="hidden"
+                onChange={(e) => setLocalFile(e.target.files?.[0] || null)}
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {(validationError || mutation.isError) && (
+        <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3.5 flex items-start gap-2.5 text-sm text-red-300">
+          <AlertCircle size={17} className="text-red-400 shrink-0 mt-0.5" />
+          <span>{validationError || String(mutation.error)}</span>
+        </div>
+      )}
+
+      {/* Submit Row */}
+      <div className="flex items-center justify-end gap-3 pt-2">
+        {onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={mutation.isPending}
+            className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-sm font-medium transition-colors"
+          >
+            Avbryt
+          </button>
+        )}
+        <button
+          type="submit"
+          disabled={mutation.isPending || activeFy?.isClosed}
+          className={clsx(
+            'px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-semibold shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2 disabled:opacity-50',
+            embedded && 'w-full justify-center',
+          )}
+        >
+          {mutation.isPending ? (
+            <>
+              <Loader2 size={16} className="animate-spin" />
+              <span>Bokför...</span>
+            </>
+          ) : (
+            <>
+              <Check size={16} />
+              <span>Bokför verifikat</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Paperless Picker Modal */}
+      {showPaperlessPicker && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-[70]">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-xl w-full max-h-[75vh] flex flex-col overflow-hidden">
+            <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
+              <h3 className="font-semibold text-white">Välj kvitto från Paperless-ngx</h3>
+              <button
+                type="button"
+                onClick={() => setShowPaperlessPicker(false)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-3 border-b border-zinc-800">
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
+                />
+                <input
+                  type="text"
+                  value={paperlessSearch}
+                  onChange={(e) => setPaperlessSearch(e.target.value)}
+                  placeholder="Sök i Paperless-ngx..."
+                  className="w-full pl-9 pr-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-white"
+                />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto divide-y divide-zinc-800">
+              {paperlessDocs?.results.map((doc) => (
+                <button
+                  key={doc.id}
+                  type="button"
+                  onClick={() => {
+                    setLinkedDoc({ id: doc.id, title: doc.title });
+                    if (!description.trim()) setDescription(doc.title);
+                    setShowPaperlessPicker(false);
+                  }}
+                  className="w-full px-4 py-3 text-left hover:bg-zinc-800 transition-colors flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-zinc-100 truncate">{doc.title}</div>
+                    <div className="text-xs text-zinc-500 mt-0.5">
+                      #{doc.id} · {doc.createdDate}
+                      {doc.correspondentName ? ` · ${doc.correspondentName}` : ''}
+                    </div>
+                  </div>
+                  {doc.bookedVerifier && (
+                    <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 shrink-0">
+                      {doc.bookedVerifier.series}
+                      {doc.bookedVerifier.number}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </form>
+  );
+}
+
+interface CreateVerifierModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export default function CreateVerifierModal({ isOpen, onClose }: CreateVerifierModalProps) {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-zinc-900 rounded-2xl border border-zinc-800 shadow-2xl max-w-3xl w-full flex flex-col max-h-[92vh]">
+        <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-bold text-white">Nytt verifikat</h2>
+            <p className="text-xs text-zinc-400">
+              Använd en snabbmall eller kontera manuellt mot svensk BAS-plan
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-zinc-400 hover:text-white p-1.5 hover:bg-zinc-800 rounded-lg"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6">
+          <VerifierBookingForm onSuccess={onClose} onCancel={onClose} />
+        </div>
+      </div>
+    </div>
+  );
+}

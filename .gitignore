@@ -1,0 +1,34 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Databases, receipts & personal bookkeeping exports (NEVER commit!)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.se
+*.si
+*.sie
+*.pdf
+/data/
+/imports/
+/resource/
+/resources/
+
+# Build bundles & environment secrets
+.env
+.env.*
+*-lxc-bundle.tar.gz
+konthr-*.tar.gz
+.sqlx/
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Logs & OS
+*.log
+.DS_Store

@@ -1,0 +1,22 @@
+services:
+  konthr:
+    build: .
+    container_name: konthr
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Europe/Stockholm
+      - BIND_ADDR=0.0.0.0:3001
+      - DATA_DIR=/data
+      - DATABASE_URL=sqlite:/data/bokforing.db
+      - STATIC_DIR=/app/static
+      # Optional: enable built-in login screen
+      # - APP_PASSWORD=byt-till-ditt-losenord
+      # Optional: preconfigure Paperless-ngx (or configure in Web UI -> Inställningar)
+      # - PAPERLESS_URL=http://192.168.1.50:8000
+      # - PAPERLESS_TOKEN=din-paperless-api-token
+      # - PAPERLESS_INBOX_TAG=bokföring
+      # - PAPERLESS_BOOKED_TAG=bokförd

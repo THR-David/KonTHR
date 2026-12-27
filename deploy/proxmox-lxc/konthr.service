@@ -1,0 +1,23 @@
+[Unit]
+Description=KonTHR — Svensk Bokföring (Enskild Firma)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=konthr
+Group=konthr
+WorkingDirectory=/opt/konthr
+EnvironmentFile=/etc/konthr.env
+ExecStart=/opt/konthr/konthr-server
+Restart=on-failure
+RestartSec=3
+
+# Hardening (compatible with unprivileged Proxmox LXC)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/konthr
+
+[Install]
+WantedBy=multi-user.target

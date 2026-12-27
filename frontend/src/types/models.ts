@@ -1,0 +1,343 @@
+export interface AuthStatus {
+  authRequired: boolean;
+  authenticated: boolean;
+}
+
+export interface CompanySettings {
+  id: number;
+  companyName: string;
+  orgNumber: string;
+  address: string;
+  postalCode: string;
+  city: string;
+  vatReportingPeriod: 'monthly' | 'quarterly' | 'yearly';
+  accountingMethod: 'kontantmetoden' | 'fakturametoden';
+  paperlessUrl: string;
+  paperlessToken: string;
+  paperlessInboxTag: string;
+  paperlessBookedTag: string;
+  updatedAt: string;
+  paperlessTokenConfigured: boolean;
+  paperlessEnvConfigured: boolean;
+}
+
+export interface UpdateCompanySettings {
+  companyName?: string;
+  orgNumber?: string;
+  address?: string;
+  postalCode?: string;
+  city?: string;
+  vatReportingPeriod?: 'monthly' | 'quarterly' | 'yearly';
+  accountingMethod?: 'kontantmetoden' | 'fakturametoden';
+  paperlessUrl?: string;
+  paperlessToken?: string;
+  paperlessInboxTag?: string;
+  paperlessBookedTag?: string;
+}
+
+export interface Verifier {
+  id: number;
+  series: string;
+  number: number;
+  transactionDate: string;
+  registrationDate: string;
+  description: string;
+  externalReference: string | null;
+  fiscalYearId: number | null;
+  isLocked: boolean;
+  correctedById: number | null;
+  paperlessDocId: number | null;
+  paperlessDocTitle: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VerifierSummary extends Verifier {
+  totalAmount: number;
+  transactionCount: number;
+  attachmentCount: number;
+  balanced: boolean;
+}
+
+export interface NewVerifierLine {
+  accountId: number;
+  amount: string;
+  description?: string | null;
+}
+
+export interface CreateVerifierWithTransactions {
+  series: string;
+  number?: number | null;
+  transactionDate: string;
+  description: string;
+  externalReference?: string | null;
+  fiscalYearId?: number | null;
+  paperlessDocId?: number | null;
+  paperlessDocTitle?: string | null;
+  transactions: NewVerifierLine[];
+}
+
+export interface UpdateVerifier {
+  series?: string;
+  number?: number;
+  transactionDate?: string;
+  description?: string;
+  externalReference?: string | null;
+  fiscalYearId?: number | null;
+  isLocked?: boolean;
+  paperlessDocId?: number | null;
+  paperlessDocTitle?: string | null;
+}
+
+export interface Attachment {
+  id: number;
+  verifierId: number;
+  filename: string;
+  contentType: string;
+  storagePath: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export const AccountType = {
+  Asset: 'Asset',
+  Liability: 'Liability',
+  Equity: 'Equity',
+  Revenue: 'Revenue',
+  Expense: 'Expense',
+} as const;
+
+export type AccountType = (typeof AccountType)[keyof typeof AccountType];
+
+export interface Account {
+  id: number;
+  accountNumber: number;
+  name: string;
+  accountType: AccountType;
+  description: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NewAccount {
+  accountNumber: number;
+  name: string;
+  accountType?: AccountType;
+  description?: string | null;
+}
+
+export interface UpdateAccount {
+  name?: string;
+  description?: string | null;
+  active?: boolean;
+}
+
+export interface Transaction {
+  id: number;
+  verifierId: number;
+  accountId: number;
+  amount: string;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NewTransaction {
+  verifierId: number;
+  accountId: number;
+  amount: string;
+  description?: string | null;
+}
+
+export interface FiscalYear {
+  id: number;
+  startDate: string;
+  endDate: string;
+  description: string;
+  isActive: boolean;
+  isClosed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NewFiscalYear {
+  startDate: string;
+  endDate: string;
+  description: string;
+  isActive?: boolean;
+}
+
+export interface OpeningBalanceWithAccount {
+  id: number;
+  fiscalYearId: number;
+  accountId: number;
+  accountNumber: number;
+  accountName: string;
+  amount: string;
+}
+
+export interface SieImportSummary {
+  companyName: string | null;
+  fiscalYearId: number | null;
+  fiscalYearLabel: string | null;
+  importedFiscalYears: number;
+  importedAccounts: number;
+  importedOpeningBalances: number;
+  importedVerifiers: number;
+  skippedVerifiers: number;
+  importedTransactions: number;
+  warnings: string[];
+}
+
+export interface AccountBalanceItem {
+  accountId: number;
+  accountNumber: number;
+  accountName: string;
+  balance: number;
+}
+
+export interface BalanceSheet {
+  assets: AccountBalanceItem[];
+  equity: AccountBalanceItem[];
+  liabilities: AccountBalanceItem[];
+  totalAssets: number;
+  totalEquity: number;
+  calculatedResult: number;
+  totalLiabilities: number;
+  totalEquityAndLiabilities: number;
+  isBalanced: boolean;
+}
+
+export interface IncomeStatementGroup {
+  code: string;
+  title: string;
+  accounts: AccountBalanceItem[];
+  subtotal: number;
+}
+
+export interface IncomeStatement {
+  groups: IncomeStatementGroup[];
+  revenues: AccountBalanceItem[];
+  expenses: AccountBalanceItem[];
+  totalRevenue: number;
+  totalExpenses: number;
+  netIncome: number;
+}
+
+export interface MonthlyPoint {
+  month: string;
+  revenue: number;
+  expenses: number;
+  netIncome: number;
+}
+
+export interface GeneralLedgerEntry {
+  verifierId: number;
+  verifierRef: string;
+  transactionDate: string;
+  description: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+}
+
+export interface GeneralLedger {
+  accountId: number;
+  accountNumber: number;
+  accountName: string;
+  openingBalance: number;
+  entries: GeneralLedgerEntry[];
+  totalDebit: number;
+  totalCredit: number;
+  closingBalance: number;
+}
+
+export interface TrialBalanceRow {
+  accountId: number;
+  accountNumber: number;
+  accountName: string;
+  openingBalance: number;
+  periodDebit: number;
+  periodCredit: number;
+  periodChange: number;
+  closingBalance: number;
+}
+
+export interface TrialBalance {
+  rows: TrialBalanceRow[];
+  totalOpeningBalance: number;
+  totalDebit: number;
+  totalCredit: number;
+  totalClosingBalance: number;
+}
+
+export interface VatReport {
+  fromDate: string | null;
+  toDate: string | null;
+  sales25: number;
+  sales12: number;
+  sales6: number;
+  salesExempt: number;
+  totalSalesBase: number;
+  outgoingVat25: number;
+  outgoingVat12: number;
+  outgoingVat6: number;
+  totalOutgoingVat: number;
+  incomingVat: number;
+  netVat: number;
+}
+
+export interface NeBilagaLine {
+  boxCode: string;
+  label: string;
+  amount: number;
+}
+
+export interface NeBilagaReport {
+  balanceLines: NeBilagaLine[];
+  incomeLines: NeBilagaLine[];
+  totalAssets: number;
+  totalEquityAndLiabilities: number;
+  accountingResult: number;
+}
+
+export interface PaperlessTagInfo {
+  id: number;
+  name: string;
+  color: string;
+}
+
+export interface PaperlessStatusResponse {
+  configured: boolean;
+  connected: boolean;
+  url: string;
+  documentCount: number;
+  tags: PaperlessTagInfo[];
+  inboxTag: string;
+  bookedTag: string;
+  error: string | null;
+}
+
+export interface PaperlessDocumentItem {
+  id: number;
+  title: string;
+  createdDate: string;
+  added: string;
+  correspondentName: string | null;
+  tagNames: string[];
+  originalFileName: string | null;
+  archiveSerialNumber: number | null;
+  snippet: string | null;
+  bookedVerifier: {
+    id: number;
+    series: string;
+    number: number;
+  } | null;
+  externalUrl: string;
+}
+
+export interface PaperlessDocumentsResponse {
+  count: number;
+  results: PaperlessDocumentItem[];
+}

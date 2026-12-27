@@ -1,0 +1,99 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test Rust & Frontend
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run Rust Tests
+        run: cargo test --workspace
+
+  release:
+    name: Build & Publish Linux x86_64 Release
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build Release Binary
+        run: cargo build --release --bin web-server
+
+      - name: Package Release Tarball
+        run: |
+          mkdir -p release-stage/konthr
+          cp target/release/web-server release-stage/konthr/konthr-server
+          cp -r frontend/dist release-stage/konthr/dist
+          cp deploy/proxmox-lxc/install.sh release-stage/konthr/install.sh
+          cp deploy/proxmox-lxc/konthr.service release-stage/konthr/konthr.service
+          cp deploy/proxmox-lxc/konthr.env.example release-stage/konthr/konthr.env.example
+          chmod +x release-stage/konthr/konthr-server release-stage/konthr/install.sh
+          tar -czf konthr-linux-x86_64.tar.gz -C release-stage konthr
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: konthr-linux-x86_64.tar.gz
+          generate_release_notes: true
