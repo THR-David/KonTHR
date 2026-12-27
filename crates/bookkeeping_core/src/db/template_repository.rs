@@ -16,9 +16,33 @@ const VALID_MODES: &[&str] = &[
     "net_6",
     "vat_6",
     "vat_25_of_total",
+    "pct_total",
+    "pct_net_25",
+    "pct_vat_25",
     "fixed",
     "remainder",
 ];
+
+/// Parse a share specification like `"2/3"`, `"1/3"`, `"66.67%"`, `"50"`, or `"0.5"` into a ratio (0.0..=1.0+).
+fn parse_share_ratio(spec: &str) -> f64 {
+    let cleaned = spec.trim().replace(',', ".").replace('%', "");
+    if let Some((num_s, den_s)) = cleaned.split_once('/') {
+        let num = num_s.trim().parse::<f64>().unwrap_or(0.0);
+        let den = den_s.trim().parse::<f64>().unwrap_or(1.0);
+        if den > 0.0 && num >= 0.0 {
+            return num / den;
+        }
+        return 0.0;
+    }
+    let val = cleaned.parse::<f64>().unwrap_or(0.0);
+    if val < 0.0 {
+        0.0
+    } else if val > 1.0 {
+        val / 100.0
+    } else {
+        val
+    }
+}
 
 pub struct TemplateRepository<'a> {
     pool: &'a SqlitePool,
@@ -375,6 +399,21 @@ impl<'a> TemplateRepository<'a> {
                     Some(total_ore - net)
                 }
                 "vat_25_of_total" => Some(((total_ore as f64) * 0.25).round() as i64),
+                "pct_total" => {
+                    let ratio = parse_share_ratio(&l.fixed_amount);
+                    Some(((total_ore as f64) * ratio).round() as i64)
+                }
+                "pct_net_25" => {
+                    let ratio = parse_share_ratio(&l.fixed_amount);
+                    let share_total = ((total_ore as f64) * ratio).round() as i64;
+                    Some(((share_total as f64) / 1.25).round() as i64)
+                }
+                "pct_vat_25" => {
+                    let ratio = parse_share_ratio(&l.fixed_amount);
+                    let share_total = ((total_ore as f64) * ratio).round() as i64;
+                    let share_net = ((share_total as f64) / 1.25).round() as i64;
+                    Some(share_total - share_net)
+                }
                 "fixed" => Some(parse_sek_to_ore(&l.fixed_amount).unwrap_or(0).abs()),
                 "remainder" => None,
                 _ => Some(total_ore),
@@ -430,5 +469,48 @@ mod tests {
                 .sum();
             assert_eq!(sum_ore, 0, "Template '{}' did not balance!", tpl.name);
         }
+    }
+
+    #[tokio::test]
+    async fn test_fraction_split_electric_bill_2_thirds() {
+        let pool = initialize_database("sqlite::memory:").await.unwrap();
+        let repo = TemplateRepository::new(&pool);
+        let templates = repo.list().await.unwrap();
+
+        let el_1930 = templates
+            .iter()
+            .find(|t| t.name.contains("Elräkning (2/3") && t.name.contains("1930"))
+            .expect("Seeded 1930 electric template missing");
+
+        // Exact divisible case: 3000.00 kr -> 2000.00 business (1600 net + 400 vat), 1000.00 private (2013), -3000.00 bank (1930)
+        let lines = repo.apply_template(el_1930, "3000.00").await.unwrap();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0].amount, "1600.00");
+        assert_eq!(lines[1].amount, "400.00");
+        assert_eq!(lines[2].amount, "1000.00");
+        assert_eq!(lines[3].amount, "-3000.00");
+
+        // Non-divisible öre case: 1000.00 kr -> 666.67 business (533.34 net + 133.33 vat), 333.33 private, -1000.00 bank
+        let lines_odd = repo.apply_template(el_1930, "1000.00").await.unwrap();
+        assert_eq!(lines_odd[0].amount, "533.34");
+        assert_eq!(lines_odd[1].amount, "133.33");
+        assert_eq!(lines_odd[2].amount, "333.33");
+        assert_eq!(lines_odd[3].amount, "-1000.00");
+        let sum_ore: i64 = lines_odd
+            .iter()
+            .map(|l| parse_sek_to_ore(&l.amount).unwrap())
+            .sum();
+        assert_eq!(sum_ore, 0);
+
+        // Private-paid 2018 template: 3000.00 kr -> 1600.00 (5020) + 400.00 (2641) - 2000.00 (2018)
+        let el_2018 = templates
+            .iter()
+            .find(|t| t.name.contains("Elräkning (2/3") && t.name.contains("2018"))
+            .expect("Seeded 2018 electric template missing");
+        let lines_priv = repo.apply_template(el_2018, "3000.00").await.unwrap();
+        assert_eq!(lines_priv.len(), 3);
+        assert_eq!(lines_priv[0].amount, "1600.00");
+        assert_eq!(lines_priv[1].amount, "400.00");
+        assert_eq!(lines_priv[2].amount, "-2000.00");
     }
 }

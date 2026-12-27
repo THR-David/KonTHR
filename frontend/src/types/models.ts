@@ -486,6 +486,9 @@ export interface VerifierTemplateLine {
     | 'net_6'
     | 'vat_6'
     | 'vat_25_of_total'
+    | 'pct_total'
+    | 'pct_net_25'
+    | 'pct_vat_25'
     | 'fixed'
     | 'remainder';
   fixedAmount: string;

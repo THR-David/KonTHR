@@ -24,9 +24,15 @@ const AMOUNT_MODE_LABELS: Record<VerifierTemplateLine['amountMode'], string> = {
   net_6: 'Netto exkl. 6% moms',
   vat_6: 'Moms 6% av total',
   vat_25_of_total: 'Omvänd moms (+25% av netto)',
+  pct_total: 'Andel av total (t.ex. 2/3 eller 50%)',
+  pct_net_25: 'Andel av netto exkl. 25% moms (t.ex. 2/3)',
+  pct_vat_25: 'Andel av 25% moms (t.ex. 2/3)',
   fixed: 'Fast belopp (SEK)',
   remainder: 'Resterande (balanserar)',
 };
+
+const MODE_USES_PARAM = (mode: VerifierTemplateLine['amountMode']) =>
+  mode === 'fixed' || mode === 'pct_total' || mode === 'pct_net_25' || mode === 'pct_vat_25';
 
 export default function TemplatesManager() {
   const queryClient = useQueryClient();
@@ -330,7 +336,7 @@ export default function TemplatesManager() {
                         <th className="px-2 py-2 text-left w-24">BAS-konto</th>
                         <th className="px-2 py-2 text-left w-24">Sida</th>
                         <th className="px-2 py-2 text-left">Beräkning</th>
-                        <th className="px-2 py-2 text-left w-24">Fast (kr)</th>
+                        <th className="px-2 py-2 text-left w-28">Fast / Andel</th>
                         <th className="px-2 py-2 text-left">Radtext</th>
                         <th className="px-2 py-2 w-8" />
                       </tr>
@@ -393,14 +399,20 @@ export default function TemplatesManager() {
                           <td className="px-2 py-2">
                             <input
                               type="text"
-                              disabled={l.amountMode !== 'fixed'}
+                              disabled={!MODE_USES_PARAM(l.amountMode)}
                               value={l.fixedAmount || ''}
                               onChange={(e) => {
                                 const next = [...lines];
                                 next[idx] = { ...next[idx], fixedAmount: e.target.value };
                                 setLines(next);
                               }}
-                              placeholder={l.amountMode === 'fixed' ? '0.00' : '—'}
+                              placeholder={
+                                l.amountMode === 'fixed'
+                                  ? '0.00'
+                                  : MODE_USES_PARAM(l.amountMode)
+                                    ? '2/3 eller 50%'
+                                    : '—'
+                              }
                               className="w-full px-2 py-1.5 bg-zinc-900 border border-zinc-700 rounded-lg font-mono text-white disabled:opacity-40"
                             />
                           </td>

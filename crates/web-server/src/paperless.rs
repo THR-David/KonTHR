@@ -299,7 +299,7 @@ pub async fn fetch_documents(
         let mut qp = url.query_pairs_mut();
         qp.append_pair("ordering", "-created");
         qp.append_pair("page", &page.max(1).to_string());
-        qp.append_pair("page_size", "50");
+        qp.append_pair("page_size", if unbooked_only { "250" } else { "50" });
 
         if let Some(q) = query {
             if !q.trim().is_empty() {
