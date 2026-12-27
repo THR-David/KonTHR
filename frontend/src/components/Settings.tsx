@@ -4,6 +4,7 @@ import { getPaperlessStatus, getSettings, updateSettings } from '../api/client';
 import {
   Building2,
   Receipt,
+  CreditCard,
   Save,
   CheckCircle2,
   AlertCircle,
@@ -30,11 +31,22 @@ export default function Settings() {
 
   const [companyName, setCompanyName] = useState('');
   const [orgNumber, setOrgNumber] = useState('');
+  const [vatNumber, setVatNumber] = useState('');
+  const [fSkatt, setFSkatt] = useState(true);
   const [address, setAddress] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [city, setCity] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [vatReportingPeriod, setVatReportingPeriod] = useState<'monthly' | 'quarterly' | 'yearly'>('yearly');
   const [accountingMethod, setAccountingMethod] = useState<'kontantmetoden' | 'fakturametoden'>('kontantmetoden');
+
+  const [bankgiro, setBankgiro] = useState('');
+  const [plusgiro, setPlusgiro] = useState('');
+  const [bankAccount, setBankAccount] = useState('');
+  const [swish, setSwish] = useState('');
+  const [nextInvoiceNumber, setNextInvoiceNumber] = useState(1001);
+  const [defaultPaymentDays, setDefaultPaymentDays] = useState(30);
 
   const [paperlessUrl, setPaperlessUrl] = useState('');
   const [paperlessToken, setPaperlessToken] = useState('');
@@ -46,11 +58,21 @@ export default function Settings() {
     if (settings) {
       setCompanyName(settings.companyName);
       setOrgNumber(settings.orgNumber);
+      setVatNumber(settings.vatNumber || '');
+      setFSkatt(settings.fSkatt ?? true);
       setAddress(settings.address);
       setPostalCode(settings.postalCode);
       setCity(settings.city);
+      setEmail(settings.email || '');
+      setPhone(settings.phone || '');
       setVatReportingPeriod(settings.vatReportingPeriod);
       setAccountingMethod(settings.accountingMethod);
+      setBankgiro(settings.bankgiro || '');
+      setPlusgiro(settings.plusgiro || '');
+      setBankAccount(settings.bankAccount || '');
+      setSwish(settings.swish || '');
+      setNextInvoiceNumber(settings.nextInvoiceNumber || 1001);
+      setDefaultPaymentDays(settings.defaultPaymentDays ?? 30);
       setPaperlessUrl(settings.paperlessUrl);
       setPaperlessInboxTag(settings.paperlessInboxTag);
       setPaperlessBookedTag(settings.paperlessBookedTag);
@@ -62,11 +84,21 @@ export default function Settings() {
       updateSettings({
         companyName,
         orgNumber,
+        vatNumber,
+        fSkatt,
         address,
         postalCode,
         city,
+        email,
+        phone,
         vatReportingPeriod,
         accountingMethod,
+        bankgiro,
+        plusgiro,
+        bankAccount,
+        swish,
+        nextInvoiceNumber,
+        defaultPaymentDays,
         paperlessUrl,
         paperlessToken: paperlessToken.trim() ? paperlessToken.trim() : undefined,
         paperlessInboxTag,
@@ -94,7 +126,7 @@ export default function Settings() {
         <div>
           <h1 className="text-2xl font-bold text-white">Inställningar</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Företagsuppgifter (används i SIE4-export) och Paperless-ngx integration
+            Företagsuppgifter (SIE4 & Faktura), betalningsuppgifter och Paperless-ngx
           </p>
         </div>
         <button
@@ -148,6 +180,31 @@ export default function Settings() {
 
           <div>
             <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Momsreg.nr (VAT-nummer)
+            </label>
+            <input
+              type="text"
+              value={vatNumber}
+              onChange={(e) => setVatNumber(e.target.value)}
+              placeholder="SE800101123401"
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white placeholder-zinc-500"
+            />
+          </div>
+
+          <div className="flex items-center pt-5">
+            <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={fSkatt}
+                onChange={(e) => setFSkatt(e.target.checked)}
+                className="w-4 h-4 rounded"
+              />
+              <span>Godkänd för F-skatt (visas på fakturor)</span>
+            </label>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
               Gatuadress
             </label>
             <input
@@ -185,6 +242,30 @@ export default function Settings() {
 
           <div>
             <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              E-post
+            </label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Telefon
+            </label>
+            <input
+              type="text"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
               Redovisningsmetod
             </label>
             <select
@@ -194,7 +275,7 @@ export default function Settings() {
               }
               className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white"
             >
-              <option value="kontantmetoden">Kontantmetoden (bokslutsmetoden — vanligast för EF)</option>
+              <option value="kontantmetoden">Kontantmetoden (vanligast för enskild firma)</option>
               <option value="fakturametoden">Fakturametoden</option>
             </select>
           </div>
@@ -214,6 +295,94 @@ export default function Settings() {
               <option value="quarterly">Kvartal</option>
               <option value="monthly">Månad</option>
             </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Invoice & Payment Details */}
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2.5 text-base font-bold text-white border-b border-zinc-800 pb-3">
+          <CreditCard size={18} className="text-purple-400" />
+          Faktura- & Betalningsuppgifter
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Bankgiro
+            </label>
+            <input
+              type="text"
+              value={bankgiro}
+              onChange={(e) => setBankgiro(e.target.value)}
+              placeholder="1234-5678"
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white placeholder-zinc-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Plusgiro
+            </label>
+            <input
+              type="text"
+              value={plusgiro}
+              onChange={(e) => setPlusgiro(e.target.value)}
+              placeholder="12 34 56-7"
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white placeholder-zinc-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Bankkonto / IBAN
+            </label>
+            <input
+              type="text"
+              value={bankAccount}
+              onChange={(e) => setBankAccount(e.target.value)}
+              placeholder="Clearing + kontonr eller IBAN"
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white placeholder-zinc-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Swish (Företagsswish)
+            </label>
+            <input
+              type="text"
+              value={swish}
+              onChange={(e) => setSwish(e.target.value)}
+              placeholder="123 456 78 90"
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white placeholder-zinc-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Nästa fakturanummer
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={nextInvoiceNumber}
+              onChange={(e) => setNextInvoiceNumber(Number(e.target.value))}
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1.5">
+              Standard betalningsvillkor (dagar)
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={defaultPaymentDays}
+              onChange={(e) => setDefaultPaymentDays(Number(e.target.value))}
+              className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white"
+            />
           </div>
         </div>
       </div>
@@ -273,9 +442,6 @@ export default function Settings() {
               placeholder="http://192.168.1.50:8000"
               className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm font-mono text-white placeholder-zinc-500"
             />
-            <p className="text-[11px] text-zinc-500 mt-1">
-              Intern Proxmox/LAN-adress (anropas från servern, inga CORS-problem).
-            </p>
           </div>
 
           <div>
@@ -303,7 +469,7 @@ export default function Settings() {
               type="text"
               value={paperlessInboxTag}
               onChange={(e) => setPaperlessInboxTag(e.target.value)}
-              placeholder="t.ex. bokföring eller kvitto (tom = alla)"
+              placeholder="t.ex. bokföring (tom = alla)"
               className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white placeholder-zinc-500"
             />
           </div>
@@ -319,10 +485,6 @@ export default function Settings() {
               placeholder="bokförd"
               className="w-full px-3.5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-white placeholder-zinc-500"
             />
-            <p className="text-[11px] text-zinc-500 mt-1">
-              Sätts automatiskt på kvittot i Paperless-ngx när du bokför det (skapas automatiskt om
-              den saknas).
-            </p>
           </div>
         </div>
       </div>

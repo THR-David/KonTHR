@@ -16,6 +16,16 @@ export interface CompanySettings {
   paperlessToken: string;
   paperlessInboxTag: string;
   paperlessBookedTag: string;
+  vatNumber: string;
+  fSkatt: boolean;
+  bankgiro: string;
+  plusgiro: string;
+  bankAccount: string;
+  swish: string;
+  email: string;
+  phone: string;
+  nextInvoiceNumber: number;
+  defaultPaymentDays: number;
   updatedAt: string;
   paperlessTokenConfigured: boolean;
   paperlessEnvConfigured: boolean;
@@ -33,6 +43,16 @@ export interface UpdateCompanySettings {
   paperlessToken?: string;
   paperlessInboxTag?: string;
   paperlessBookedTag?: string;
+  vatNumber?: string;
+  fSkatt?: boolean;
+  bankgiro?: string;
+  plusgiro?: string;
+  bankAccount?: string;
+  swish?: string;
+  email?: string;
+  phone?: string;
+  nextInvoiceNumber?: number;
+  defaultPaymentDays?: number;
 }
 
 export interface Verifier {
@@ -340,4 +360,90 @@ export interface PaperlessDocumentItem {
 export interface PaperlessDocumentsResponse {
   count: number;
   results: PaperlessDocumentItem[];
+}
+
+export interface Customer {
+  id: number;
+  name: string;
+  orgNumber: string;
+  email: string;
+  phone: string;
+  address: string;
+  postalCode: string;
+  city: string;
+  country: string;
+  reference: string;
+  paymentTermsDays: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NewCustomer {
+  name: string;
+  orgNumber?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  postalCode?: string;
+  city?: string;
+  country?: string;
+  reference?: string;
+  paymentTermsDays?: number;
+}
+
+export interface InvoiceLine {
+  id: number;
+  position: number;
+  description: string;
+  quantity: string;
+  unit: string;
+  unitPrice: number;
+  vatRate: number;
+  lineNet: number;
+  lineVat: number;
+  lineTotal: number;
+}
+
+export interface Invoice {
+  id: number;
+  invoiceNumber: number;
+  customerId: number;
+  customer: Customer;
+  fiscalYearId: number | null;
+  issueDate: string;
+  dueDate: string;
+  paidDate: string | null;
+  status: 'draft' | 'sent' | 'paid' | 'cancelled';
+  ourReference: string;
+  yourReference: string;
+  notes: string;
+  currency: string;
+  subtotal: number;
+  vatTotal: number;
+  total: number;
+  sentVerifierId: number | null;
+  paidVerifierId: number | null;
+  lines: InvoiceLine[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InvoiceLineInput {
+  description: string;
+  quantity: string;
+  unit: string;
+  unitPrice: string;
+  vatRate: number;
+}
+
+export interface CreateInvoicePayload {
+  customerId: number;
+  fiscalYearId?: number | null;
+  invoiceNumber?: number | null;
+  issueDate: string;
+  dueDate: string;
+  ourReference?: string;
+  yourReference?: string;
+  notes?: string;
+  lines: InvoiceLineInput[];
 }

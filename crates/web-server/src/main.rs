@@ -13,16 +13,18 @@ use axum::{
 use bookkeeping_core::{
     db::{
         initialize_database, AccountRepository, AttachmentRepository, BalanceSheet,
-        FiscalYearRepository, GeneralLedger, IncomeStatement, MonthlyPoint, NeBilagaReport,
-        OpeningBalanceRepository, ReportRepository, SettingsRepository, TransactionRepository,
-        TrialBalance, VatReport, VerifierListFilter, VerifierRepository,
+        CustomerRepository, FiscalYearRepository, GeneralLedger, IncomeStatement,
+        InvoiceRepository, MonthlyPoint, NeBilagaReport, OpeningBalanceRepository,
+        ReportRepository, SettingsRepository, TransactionRepository, TrialBalance, VatReport,
+        VerifierListFilter, VerifierRepository,
     },
     models::{
-        Account, Attachment, CompanySettings, CreateVerifierWithTransactions, FiscalYear,
-        NewAccount, NewAttachment, NewFiscalYear, NewTransaction, NewVerifier, OpeningBalance,
+        Account, Attachment, CompanySettings, CreateInvoicePayload, CreateVerifierWithTransactions,
+        Customer, FiscalYear, Invoice, MarkInvoicePaidPayload, NewAccount, NewAttachment,
+        NewCustomer, NewFiscalYear, NewTransaction, NewVerifier, OpeningBalance,
         OpeningBalanceWithAccount, Transaction, UpdateAccount, UpdateCompanySettings,
-        UpdateFiscalYear, UpdateTransaction, UpdateVerifier, UpsertOpeningBalance, Verifier,
-        VerifierSummary,
+        UpdateCustomer, UpdateFiscalYear, UpdateTransaction, UpdateVerifier, UpsertOpeningBalance,
+        Verifier, VerifierSummary,
     },
     sie::{export_sie4_from_db, import_sie4_into_db, SieImportSummary},
 };
@@ -921,6 +923,116 @@ async fn paperless_mark_booked(
     Ok(StatusCode::NO_CONTENT)
 }
 
+// ===== Customers & Invoices (Kundregister & Fakturering) =====
+
+async fn list_customers(State(state): State<AppState>) -> Result<Json<Vec<Customer>>, AppError> {
+    Ok(Json(CustomerRepository::new(&*state.pool).list().await?))
+}
+
+async fn create_customer(
+    State(state): State<AppState>,
+    Json(payload): Json<NewCustomer>,
+) -> Result<Json<Customer>, AppError> {
+    Ok(Json(
+        CustomerRepository::new(&*state.pool).create(payload).await?,
+    ))
+}
+
+async fn update_customer(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<UpdateCustomer>,
+) -> Result<Json<Customer>, AppError> {
+    Ok(Json(
+        CustomerRepository::new(&*state.pool)
+            .update(id, payload)
+            .await?,
+    ))
+}
+
+async fn delete_customer(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, AppError> {
+    CustomerRepository::new(&*state.pool).delete(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_invoices(
+    State(state): State<AppState>,
+    Query(q): Query<FiscalYearQuery>,
+) -> Result<Json<Vec<Invoice>>, AppError> {
+    Ok(Json(
+        InvoiceRepository::new(&*state.pool)
+            .list(q.fiscal_year_id)
+            .await?,
+    ))
+}
+
+async fn next_invoice_number(State(state): State<AppState>) -> Result<Json<i32>, AppError> {
+    Ok(Json(
+        InvoiceRepository::new(&*state.pool)
+            .next_invoice_number()
+            .await?,
+    ))
+}
+
+async fn get_invoice(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Invoice>, AppError> {
+    Ok(Json(
+        InvoiceRepository::new(&*state.pool).get_by_id(id).await?,
+    ))
+}
+
+async fn create_invoice(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateInvoicePayload>,
+) -> Result<Json<Invoice>, AppError> {
+    Ok(Json(
+        InvoiceRepository::new(&*state.pool).create(payload).await?,
+    ))
+}
+
+async fn mark_invoice_sent(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Invoice>, AppError> {
+    Ok(Json(
+        InvoiceRepository::new(&*state.pool).mark_sent(id).await?,
+    ))
+}
+
+async fn mark_invoice_paid(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<MarkInvoicePaidPayload>,
+) -> Result<Json<Invoice>, AppError> {
+    Ok(Json(
+        InvoiceRepository::new(&*state.pool)
+            .mark_paid(id, payload)
+            .await?,
+    ))
+}
+
+async fn cancel_invoice(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Invoice>, AppError> {
+    Ok(Json(
+        InvoiceRepository::new(&*state.pool).cancel(id).await?,
+    ))
+}
+
+async fn delete_invoice(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, AppError> {
+    InvoiceRepository::new(&*state.pool).delete_draft(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // ===== Full Backup (.tar.gz: consistent SQLite snapshot + attachments/) =====
 
 async fn download_backup(State(state): State<AppState>) -> Result<Response, AppError> {
@@ -1151,6 +1263,19 @@ async fn main() -> anyhow::Result<()> {
             "/api/paperless/documents/:id/mark-booked",
             post(paperless_mark_booked),
         )
+        // Customers & Invoices
+        .route("/api/customers", get(list_customers))
+        .route("/api/customers", post(create_customer))
+        .route("/api/customers/:id", put(update_customer))
+        .route("/api/customers/:id", delete(delete_customer))
+        .route("/api/invoices", get(list_invoices))
+        .route("/api/invoices", post(create_invoice))
+        .route("/api/invoices/next-number", get(next_invoice_number))
+        .route("/api/invoices/:id", get(get_invoice))
+        .route("/api/invoices/:id", delete(delete_invoice))
+        .route("/api/invoices/:id/send", post(mark_invoice_sent))
+        .route("/api/invoices/:id/pay", post(mark_invoice_paid))
+        .route("/api/invoices/:id/cancel", post(cancel_invoice))
         // Backup
         .route("/api/backup", get(download_backup))
         .route("/api/backup/db", get(download_db_backup))

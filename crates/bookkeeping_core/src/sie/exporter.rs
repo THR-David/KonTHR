@@ -54,7 +54,7 @@ pub async fn export_sie4_from_db(
 
     // Header
     out.push_str("#FLAGGA 0\r\n");
-    out.push_str("#PROGRAM \"KonTHR\" 0.1.0\r\n");
+    out.push_str("#PROGRAM \"KonTHR\" 0.2.0\r\n");
     out.push_str("#FORMAT PC8\r\n");
     out.push_str(&format!("#GEN {}\r\n", today));
     out.push_str("#SIETYP 4\r\n");

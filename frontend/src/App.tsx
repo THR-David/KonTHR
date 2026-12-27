@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Layout, { type NavSection } from './components/Layout';
 import Dashboard from './components/Dashboard';
 import PaperlessInbox from './components/PaperlessInbox';
+import Invoices from './components/Invoices';
 import VerifierList from './components/VerifierList';
 import AccountList from './components/AccountList';
 import FiscalYearManager from './components/FiscalYearManager';
@@ -99,6 +100,7 @@ function App() {
           />
         )}
         {activeSection === 'kvitton' && <PaperlessInbox onNavigate={setActiveSection} />}
+        {activeSection === 'fakturor' && <Invoices />}
         {activeSection === 'verifikat' && <VerifierList />}
         {activeSection === 'konton' && <AccountList onOpenLedger={handleOpenLedger} />}
         {activeSection === 'rapporter' && (

@@ -4,13 +4,17 @@ import type {
   AuthStatus,
   BalanceSheet,
   CompanySettings,
+  CreateInvoicePayload,
   CreateVerifierWithTransactions,
+  Customer,
   FiscalYear,
   GeneralLedger,
   IncomeStatement,
+  Invoice,
   MonthlyPoint,
   NeBilagaReport,
   NewAccount,
+  NewCustomer,
   NewFiscalYear,
   OpeningBalanceWithAccount,
   PaperlessDocumentsResponse,
@@ -371,4 +375,62 @@ export function paperlessPreviewUrl(docId: number): string {
 
 export function markPaperlessBooked(docId: number): Promise<void> {
   return apiFetch<void>(`/paperless/documents/${docId}/mark-booked`, { method: 'POST' });
+}
+
+// ===== Customers & Invoices =====
+
+export function getCustomers(): Promise<Customer[]> {
+  return apiFetch<Customer[]>('/customers');
+}
+
+export function createCustomer(customer: NewCustomer): Promise<Customer> {
+  return apiFetch<Customer>('/customers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(customer),
+  });
+}
+
+export function deleteCustomer(id: number): Promise<void> {
+  return apiFetch<void>(`/customers/${id}`, { method: 'DELETE' });
+}
+
+export function getInvoices(fiscalYearId?: number): Promise<Invoice[]> {
+  const qs = fiscalYearId ? `?fiscal_year_id=${fiscalYearId}` : '';
+  return apiFetch<Invoice[]>(`/invoices${qs}`);
+}
+
+export function getNextInvoiceNumber(): Promise<number> {
+  return apiFetch<number>('/invoices/next-number');
+}
+
+export function createInvoice(payload: CreateInvoicePayload): Promise<Invoice> {
+  return apiFetch<Invoice>('/invoices', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function markInvoiceSent(id: number): Promise<Invoice> {
+  return apiFetch<Invoice>(`/invoices/${id}/send`, { method: 'POST' });
+}
+
+export function markInvoicePaid(
+  id: number,
+  payload: { paidDate: string; createVerifier: boolean; bankAccountNumber?: number },
+): Promise<Invoice> {
+  return apiFetch<Invoice>(`/invoices/${id}/pay`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function cancelInvoice(id: number): Promise<Invoice> {
+  return apiFetch<Invoice>(`/invoices/${id}/cancel`, { method: 'POST' });
+}
+
+export function deleteInvoice(id: number): Promise<void> {
+  return apiFetch<void>(`/invoices/${id}`, { method: 'DELETE' });
 }

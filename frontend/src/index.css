@@ -54,4 +54,21 @@
     color: #111827 !important;
     border-color: #e5e7eb !important;
   }
+  body.printing-invoice > #root > *:not(.invoice-print-portal) {
+    display: none !important;
+  }
+  .invoice-print-backdrop {
+    position: static !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  .invoice-print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
 }

@@ -8,6 +8,7 @@ import {
   BarChart3,
   ArrowLeftRight,
   Receipt,
+  FileSpreadsheet,
   Settings,
   Menu,
   X,
@@ -21,6 +22,7 @@ import { getFiscalYears, getSettings, logout, setActiveFiscalYear } from '../api
 export type NavSection =
   | 'dashboard'
   | 'kvitton'
+  | 'fakturor'
   | 'verifikat'
   | 'konton'
   | 'rapporter'
@@ -45,6 +47,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { id: 'dashboard', label: 'Översikt', icon: LayoutDashboard },
   { id: 'kvitton', label: 'Kvitton (Paperless)', icon: Receipt },
+  { id: 'fakturor', label: 'Fakturor & Kunder', icon: FileSpreadsheet },
   { id: 'verifikat', label: 'Verifikat', icon: FileText },
   { id: 'konton', label: 'Kontoplan & IB', icon: BookOpen },
   { id: 'rapporter', label: 'Rapporter', icon: BarChart3 },
@@ -56,6 +59,7 @@ const navItems: NavItem[] = [
 const sectionTitles: Record<NavSection, string> = {
   dashboard: 'Översikt',
   kvitton: 'Kvitton — Paperless-ngx',
+  fakturor: 'Fakturor & Kundregister',
   verifikat: 'Verifikationslista',
   konton: 'Kontoplan & Ingående balanser',
   rapporter: 'Rapporter',
