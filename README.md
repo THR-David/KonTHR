@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="frontend/public/logo.svg" alt="KonTHR Logo" width="64" height="64" />
+</p>
+
 # KonTHR
 
 **Self-hosted Swedish bookkeeping for *Enskild Firma*** — built in **Rust (Axum + SQLite)** and **React + TypeScript**, with full **SIE4 import/export**, **Paperless-ngx receipt integration**, and a one-line **Proxmox VE LXC Helper Script**.

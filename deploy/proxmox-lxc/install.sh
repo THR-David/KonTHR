@@ -71,6 +71,7 @@ fi
 find /var/backups/konthr -name 'konthr_*.tar.gz' -mtime +30 -delete
 EOF
 chmod 0755 /usr/local/bin/konthr-backup
+ln -sf /usr/local/bin/konthr-backup /usr/bin/konthr-backup
 
 cat <<'EOF' > /etc/cron.d/konthr-backup
 0 3 * * * root /usr/local/bin/konthr-backup >/dev/null 2>&1
@@ -84,6 +85,7 @@ set -euo pipefail
 bash -c "\$(curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/deploy/proxmox-lxc/lxc-install-from-github.sh)"
 EOF
 chmod 0755 /usr/local/bin/konthr-update
+ln -sf /usr/local/bin/konthr-update /usr/bin/konthr-update
 
 sleep 1
 IP=$(hostname -I | awk '{print $1}')

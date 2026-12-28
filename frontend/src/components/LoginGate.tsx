@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, Loader2, Wallet } from 'lucide-react';
+import { Lock, Loader2 } from 'lucide-react';
 import { login } from '../api/client';
 
 interface LoginGateProps {
@@ -29,10 +29,10 @@ export default function LoginGate({ onSuccess }: LoginGateProps) {
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
       <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl p-8 shadow-2xl">
         <div className="flex flex-col items-center text-center mb-8">
-          <div className="w-12 h-12 rounded-2xl bg-blue-600/15 border border-blue-500/20 flex items-center justify-center text-blue-400 mb-4">
-            <Wallet size={24} />
-          </div>
-          <h1 className="text-2xl font-bold text-white">KonTHR</h1>
+          <img src="/logo.svg" alt="KonTHR" className="w-14 h-14 rounded-2xl mb-4 shadow-lg" />
+          <h1 className="text-2xl font-bold text-white">
+            Kon<span className="text-emerald-400">THR</span>
+          </h1>
           <p className="text-sm text-zinc-400 mt-1">Logga in för att fortsätta</p>
         </div>
 
