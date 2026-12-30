@@ -491,7 +491,7 @@ pub async fn proxy_document_binary(
 }
 
 /// Tag a Paperless-ngx document with the configured `booked_tag` (creating it if needed)
-/// and remove `inbox_tag` if configured.
+/// while keeping existing tags (such as the year/company `inbox_tag`) intact.
 pub async fn mark_document_booked(
     client: &reqwest::Client,
     cfg: &PaperlessConfig,
@@ -526,14 +526,6 @@ pub async fn mark_document_booked(
         created.id
     };
 
-    let inbox_tag_id = if !cfg.inbox_tag.is_empty() {
-        tags.iter()
-            .find(|t| t.name.eq_ignore_ascii_case(&cfg.inbox_tag))
-            .map(|t| t.id)
-    } else {
-        None
-    };
-
     // Fetch current document tags
     let doc_resp = client
         .get(format!("{}/api/documents/{}/", cfg.url, doc_id))
@@ -548,11 +540,6 @@ pub async fn mark_document_booked(
     let mut new_tags = doc.tags;
     if !new_tags.contains(&booked_tag_id) {
         new_tags.push(booked_tag_id);
-    }
-    if let Some(inbox_id) = inbox_tag_id {
-        if inbox_id != booked_tag_id {
-            new_tags.retain(|&id| id != inbox_id);
-        }
     }
 
     let patch_resp = client
