@@ -15,11 +15,11 @@ use axum::{
 use bookkeeping_core::{
     db::{
         initialize_database, AccountRepository, AttachmentRepository, BalanceSheet,
-        BankImportSummary, BankOverview, BankRepository, CustomerRepository,
-        FiscalYearClosingStatus, FiscalYearRepository,
-        GeneralLedger, IncomeStatement, InvoiceRepository, MileageRepository, MileageTrip,
-        MonthlyPoint, NeBilagaReport, NewMileageTrip, OpeningBalanceRepository, ReportRepository,
-        SettingsRepository, TemplateRepository, TransactionRepository, TrialBalance, VatReport,
+        BankImportSummary, BankOverview, BankRepository, BankRule, CustomerRepository,
+        FiscalYearClosingStatus, FiscalYearRepository, GeneralLedger, IncomeStatement,
+        InvoiceRepository, MileageRepository, MileageTrip, MonthlyPoint, NeBilagaReport,
+        NewMileageTrip, OpeningBalanceRepository, ReportRepository, SettingsRepository,
+        TemplateRepository, TransactionRepository, TrialBalance, UpsertBankRule, VatReport,
         VerifierListFilter, VerifierRepository,
     },
     models::{
@@ -1045,6 +1045,65 @@ async fn bank_clear_all(State(state): State<AppState>) -> Result<StatusCode, App
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn list_bank_rules(State(state): State<AppState>) -> Result<Json<Vec<BankRule>>, AppError> {
+    Ok(Json(BankRepository::new(&*state.pool).list_rules().await?))
+}
+
+async fn create_bank_rule(
+    State(state): State<AppState>,
+    Json(payload): Json<UpsertBankRule>,
+) -> Result<Json<BankRule>, AppError> {
+    Ok(Json(
+        BankRepository::new(&*state.pool)
+            .create_rule(payload)
+            .await?,
+    ))
+}
+
+async fn update_bank_rule(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<UpsertBankRule>,
+) -> Result<Json<BankRule>, AppError> {
+    Ok(Json(
+        BankRepository::new(&*state.pool)
+            .update_rule(id, payload)
+            .await?,
+    ))
+}
+
+async fn delete_bank_rule(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, AppError> {
+    BankRepository::new(&*state.pool).delete_rule(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickBookBankPayload {
+    template_id: i64,
+    description_override: Option<String>,
+    fiscal_year_id: Option<i64>,
+}
+
+async fn bank_quick_book(
+    State(state): State<AppState>,
+    Path(bank_tx_id): Path<i64>,
+    Json(payload): Json<QuickBookBankPayload>,
+) -> Result<Json<Verifier>, AppError> {
+    let ver = BankRepository::new(&*state.pool)
+        .quick_book(
+            bank_tx_id,
+            payload.template_id,
+            payload.description_override.as_deref(),
+            payload.fiscal_year_id,
+        )
+        .await?;
+    Ok(Json(ver))
+}
+
 // ===== Mileage Log (Körjournal) =====
 
 async fn list_mileage(
@@ -1863,9 +1922,14 @@ async fn main() -> anyhow::Result<()> {
             "/api/reports/ne-bilaga/sru/blanketter",
             get(export_ne_sru_blanketter),
         )
-        // Bank CSV Reconciliation
+        // Bank CSV Reconciliation & Smart Bank Rules
         .route("/api/bank/overview", get(bank_overview))
         .route("/api/bank/import", post(bank_import_csv))
+        .route("/api/bank/rules", get(list_bank_rules))
+        .route("/api/bank/rules", post(create_bank_rule))
+        .route("/api/bank/rules/:id", put(update_bank_rule))
+        .route("/api/bank/rules/:id", delete(delete_bank_rule))
+        .route("/api/bank/:id/quick-book", post(bank_quick_book))
         .route("/api/bank/:id/link/:verifier_id", post(bank_link_verifier))
         .route("/api/bank/:id/ignore", post(bank_set_ignored))
         .route("/api/bank", delete(bank_clear_all))

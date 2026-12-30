@@ -1,6 +1,6 @@
 use crate::bank_csv::parse_swedish_bank_csv;
-use crate::db::{AccountRepository, VerifierRepository};
-use crate::models::{CreateVerifierWithTransactions, NewVerifierLine};
+use crate::db::{AccountRepository, TemplateRepository, VerifierRepository};
+use crate::models::{CreateVerifierWithTransactions, NewVerifierLine, Verifier};
 use crate::money::{format_ore_to_sek, ore_to_f64, parse_sek_to_ore};
 use crate::{CoreError, CoreResult};
 use chrono::NaiveDate;
@@ -32,6 +32,65 @@ pub struct MatchedVerifierRef {
     pub exact_link: bool,
 }
 
+#[derive(Debug, Clone, FromRow)]
+pub struct BankRuleRow {
+    pub id: i64,
+    pub name: String,
+    pub pattern: String,
+    pub direction: String,
+    pub template_id: i64,
+    pub description_override: String,
+    pub priority: i32,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BankRule {
+    pub id: i64,
+    pub name: String,
+    pub pattern: String,
+    pub direction: String,
+    pub template_id: i64,
+    pub template_name: String,
+    pub description_override: String,
+    pub priority: i32,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertBankRule {
+    pub name: String,
+    pub pattern: String,
+    #[serde(default = "default_direction")]
+    pub direction: String, // "any" | "in" | "out"
+    pub template_id: i64,
+    #[serde(default)]
+    pub description_override: String,
+    #[serde(default = "default_priority")]
+    pub priority: i32,
+}
+
+fn default_direction() -> String {
+    "any".to_string()
+}
+
+fn default_priority() -> i32 {
+    100
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchedBankRule {
+    pub rule_id: Option<i64>,
+    pub rule_name: String,
+    pub template_id: i64,
+    pub template_name: String,
+    pub description_override: String,
+    pub is_custom_rule: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BankTransactionView {
@@ -43,6 +102,7 @@ pub struct BankTransactionView {
     pub reference: String,
     pub ignored: bool,
     pub matched_verifier: Option<MatchedVerifierRef>,
+    pub suggested_rule: Option<MatchedBankRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -179,6 +239,12 @@ impl<'a> BankRepository<'a> {
             }
         }
 
+        let rules = self.list_rules().await.unwrap_or_default();
+        let templates = TemplateRepository::new(self.pool)
+            .list()
+            .await
+            .unwrap_or_default();
+
         let latest_bank_balance = raw_rows
             .iter()
             .find_map(|r| r.balance_ore)
@@ -222,9 +288,12 @@ impl<'a> BankRepository<'a> {
                 }
             }
 
-            if matched.is_none() && !r.ignored {
+            let suggested_rule = if matched.is_none() && !r.ignored {
                 unmatched_count += 1;
-            }
+                Self::match_bank_row(&r.description, &r.reference, r.amount_ore, &rules, &templates)
+            } else {
+                None
+            };
 
             views.push(BankTransactionView {
                 id: r.id,
@@ -235,6 +304,7 @@ impl<'a> BankRepository<'a> {
                 reference: r.reference,
                 ignored: r.ignored,
                 matched_verifier: matched,
+                suggested_rule,
             });
         }
 
@@ -244,6 +314,281 @@ impl<'a> BankRepository<'a> {
             ledger_1930_balance: ore_to_f64(bal_1930_ore),
             unmatched_count,
         })
+    }
+
+    /// Match a bank row against custom BankRules first (respecting direction & account-number normalization),
+    /// then fall back to template match_keywords.
+    fn match_bank_row(
+        description: &str,
+        reference: &str,
+        amount_ore: i64,
+        rules: &[BankRule],
+        templates: &[crate::models::VerifierTemplate],
+    ) -> Option<MatchedBankRule> {
+        let hay = format!("{} {}", description, reference).to_lowercase();
+        let hay_compact: String = hay
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '.' && *c != ',')
+            .collect();
+
+        let matches_pattern = |pattern_csv: &str| -> bool {
+            pattern_csv.split(',').any(|raw| {
+                let kw = raw.trim().to_lowercase();
+                if kw.len() < 2 {
+                    return false;
+                }
+                if hay.contains(&kw) {
+                    return true;
+                }
+                // Account-number / reference friendly match ignoring spaces & dashes (e.g. "8327-9 123 456" == "83279123456")
+                let digit_count = kw.chars().filter(|c| c.is_ascii_digit()).count();
+                if digit_count >= 4 {
+                    let kw_compact: String = kw
+                        .chars()
+                        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '.' && *c != ',')
+                        .collect();
+                    if kw_compact.len() >= 4 && hay_compact.contains(&kw_compact) {
+                        return true;
+                    }
+                }
+                false
+            })
+        };
+
+        for rule in rules {
+            let dir_ok = match rule.direction.as_str() {
+                "in" => amount_ore > 0,
+                "out" => amount_ore < 0,
+                _ => true,
+            };
+            if dir_ok && matches_pattern(&rule.pattern) {
+                return Some(MatchedBankRule {
+                    rule_id: Some(rule.id),
+                    rule_name: rule.name.clone(),
+                    template_id: rule.template_id,
+                    template_name: rule.template_name.clone(),
+                    description_override: rule.description_override.clone(),
+                    is_custom_rule: true,
+                });
+            }
+        }
+
+        // Fallback: match against verifier_templates.match_keywords
+        for tpl in templates {
+            if tpl.match_keywords.trim().is_empty() {
+                continue;
+            }
+            if matches_pattern(&tpl.match_keywords) {
+                return Some(MatchedBankRule {
+                    rule_id: None,
+                    rule_name: tpl.name.clone(),
+                    template_id: tpl.id,
+                    template_name: tpl.name.clone(),
+                    description_override: String::new(),
+                    is_custom_rule: false,
+                });
+            }
+        }
+
+        None
+    }
+
+    pub async fn list_rules(&self) -> CoreResult<Vec<BankRule>> {
+        let rows: Vec<(i64, String, String, String, i64, String, String, i32, String)> =
+            sqlx::query_as(
+                r#"
+                SELECT r.id, r.name, r.pattern, r.direction, r.template_id, t.name,
+                       r.description_override, r.priority, r.created_at
+                FROM bank_rules r
+                JOIN verifier_templates t ON t.id = r.template_id
+                ORDER BY r.priority ASC, r.id ASC
+                "#,
+            )
+            .fetch_all(self.pool)
+            .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    id,
+                    name,
+                    pattern,
+                    direction,
+                    template_id,
+                    template_name,
+                    description_override,
+                    priority,
+                    created_at,
+                )| BankRule {
+                    id,
+                    name,
+                    pattern,
+                    direction,
+                    template_id,
+                    template_name,
+                    description_override,
+                    priority,
+                    created_at,
+                },
+            )
+            .collect())
+    }
+
+    pub async fn create_rule(&self, req: UpsertBankRule) -> CoreResult<BankRule> {
+        if req.name.trim().is_empty() || req.pattern.trim().is_empty() {
+            return Err(CoreError::Validation(
+                "Regelnamn och söktext/kontonummer krävs".to_string(),
+            ));
+        }
+        if !matches!(req.direction.as_str(), "any" | "in" | "out") {
+            return Err(CoreError::Validation("Ogiltig riktning".to_string()));
+        }
+        let tpl = TemplateRepository::new(self.pool)
+            .get_by_id(req.template_id)
+            .await?;
+
+        let row = sqlx::query_as::<_, BankRuleRow>(
+            r#"
+            INSERT INTO bank_rules (name, pattern, direction, template_id, description_override, priority)
+            VALUES (?, ?, ?, ?, ?, ?)
+            RETURNING *
+            "#,
+        )
+        .bind(req.name.trim())
+        .bind(req.pattern.trim())
+        .bind(&req.direction)
+        .bind(req.template_id)
+        .bind(req.description_override.trim())
+        .bind(req.priority)
+        .fetch_one(self.pool)
+        .await?;
+
+        Ok(BankRule {
+            id: row.id,
+            name: row.name,
+            pattern: row.pattern,
+            direction: row.direction,
+            template_id: row.template_id,
+            template_name: tpl.name,
+            description_override: row.description_override,
+            priority: row.priority,
+            created_at: row.created_at,
+        })
+    }
+
+    pub async fn update_rule(&self, id: i64, req: UpsertBankRule) -> CoreResult<BankRule> {
+        if req.name.trim().is_empty() || req.pattern.trim().is_empty() {
+            return Err(CoreError::Validation(
+                "Regelnamn och söktext/kontonummer krävs".to_string(),
+            ));
+        }
+        if !matches!(req.direction.as_str(), "any" | "in" | "out") {
+            return Err(CoreError::Validation("Ogiltig riktning".to_string()));
+        }
+        let tpl = TemplateRepository::new(self.pool)
+            .get_by_id(req.template_id)
+            .await?;
+
+        let row = sqlx::query_as::<_, BankRuleRow>(
+            r#"
+            UPDATE bank_rules
+            SET name = ?, pattern = ?, direction = ?, template_id = ?, description_override = ?, priority = ?
+            WHERE id = ?
+            RETURNING *
+            "#,
+        )
+        .bind(req.name.trim())
+        .bind(req.pattern.trim())
+        .bind(&req.direction)
+        .bind(req.template_id)
+        .bind(req.description_override.trim())
+        .bind(req.priority)
+        .bind(id)
+        .fetch_optional(self.pool)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("Bankregel {} hittades inte", id)))?;
+
+        Ok(BankRule {
+            id: row.id,
+            name: row.name,
+            pattern: row.pattern,
+            direction: row.direction,
+            template_id: row.template_id,
+            template_name: tpl.name,
+            description_override: row.description_override,
+            priority: row.priority,
+            created_at: row.created_at,
+        })
+    }
+
+    pub async fn delete_rule(&self, id: i64) -> CoreResult<()> {
+        sqlx::query("DELETE FROM bank_rules WHERE id = ?")
+            .bind(id)
+            .execute(self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// 1-click quick-book a bank transaction using a template (or matched bank rule),
+    /// atomically creating the balanced verifier and linking it to the bank row.
+    pub async fn quick_book(
+        &self,
+        bank_tx_id: i64,
+        template_id: i64,
+        description_override: Option<&str>,
+        fiscal_year_id: Option<i64>,
+    ) -> CoreResult<Verifier> {
+        let row = sqlx::query_as::<_, BankTransactionRow>(
+            "SELECT * FROM bank_transactions WHERE id = ?",
+        )
+        .bind(bank_tx_id)
+        .fetch_optional(self.pool)
+        .await?
+        .ok_or_else(|| CoreError::NotFound(format!("Bankrad {} hittades inte", bank_tx_id)))?;
+
+        if row.verifier_id.is_some() {
+            return Err(CoreError::Validation(
+                "Bankraden är redan kopplad till ett verifikat".to_string(),
+            ));
+        }
+
+        let tpl_repo = TemplateRepository::new(self.pool);
+        let tpl = tpl_repo.get_by_id(template_id).await?;
+        let abs_sek = format_ore_to_sek(row.amount_ore.abs());
+        let lines = tpl_repo.apply_template(&tpl, &abs_sek).await?;
+
+        let tx_date = NaiveDate::parse_from_str(&row.booking_date, "%Y-%m-%d")
+            .map_err(|_| CoreError::Validation("Ogiltigt bokföringsdatum på bankrad".to_string()))?;
+
+        let desc = description_override
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(row.description.trim())
+            .to_string();
+
+        let (ver, _) = VerifierRepository::new(self.pool)
+            .create_with_transactions(CreateVerifierWithTransactions {
+                series: tpl.default_series.clone(),
+                number: None,
+                transaction_date: tx_date,
+                description: desc,
+                external_reference: if row.reference.trim().is_empty() {
+                    None
+                } else {
+                    Some(row.reference.clone())
+                },
+                fiscal_year_id,
+                paperless_doc_id: None,
+                paperless_doc_title: None,
+                transactions: lines,
+            })
+            .await?;
+
+        let _ = tpl_repo.increment_usage(tpl.id).await;
+        self.link_verifier(bank_tx_id, ver.id).await?;
+
+        Ok(ver)
     }
 
     pub async fn link_verifier(&self, bank_tx_id: i64, verifier_id: i64) -> CoreResult<()> {
@@ -486,5 +831,115 @@ impl<'a> MileageRepository<'a> {
         }
 
         Ok((ver.id, unbooked.len(), ore_to_f64(total_ore)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{initialize_database, FiscalYearRepository};
+    use crate::models::NewFiscalYear;
+
+    #[tokio::test]
+    async fn test_bank_rules_sjv_and_account_number_direction_matching() {
+        let pool = initialize_database("sqlite::memory:").await.unwrap();
+        let fy = FiscalYearRepository::new(&pool)
+            .create(NewFiscalYear {
+                start_date: "2026-01-01".to_string(),
+                end_date: "2026-12-31".to_string(),
+                description: "2026".to_string(),
+                is_active: true,
+            })
+            .await
+            .unwrap();
+
+        let bank_repo = BankRepository::new(&pool);
+        let templates = TemplateRepository::new(&pool).list().await.unwrap();
+        let deposit_tpl = templates
+            .iter()
+            .find(|t| t.name == "Egen insättning")
+            .unwrap();
+        let withdrawal_tpl = templates.iter().find(|t| t.name == "Eget uttag").unwrap();
+
+        // Add custom rules for same private account number with different directions!
+        bank_repo
+            .create_rule(UpsertBankRule {
+                name: "Egen insättning privatkonto".to_string(),
+                pattern: "8327-9 123 456".to_string(),
+                direction: "in".to_string(),
+                template_id: deposit_tpl.id,
+                description_override: "Egen insättning från privatkonto".to_string(),
+                priority: 5,
+            })
+            .await
+            .unwrap();
+
+        bank_repo
+            .create_rule(UpsertBankRule {
+                name: "Eget uttag privatkonto".to_string(),
+                pattern: "8327-9 123 456".to_string(),
+                direction: "out".to_string(),
+                template_id: withdrawal_tpl.id,
+                description_override: "Eget uttag till privatkonto".to_string(),
+                priority: 6,
+            })
+            .await
+            .unwrap();
+
+        // Import Swedish CSV with SJV grant + incoming & outgoing transfers referencing 83279123456
+        let csv = "Bokföringsdag;Beskrivning;Referens;Belopp;Saldo\n\
+2026-01-23;Stöd SJV;SJV2026;15000,00;31000,00\n\
+2026-02-01;Överföring via internet;83279123456;5000,00;36000,00\n\
+2026-02-15;Överföring via internet;83279123456;-2000,00;34000,00\n";
+
+        let imp = bank_repo.import_csv(csv.as_bytes()).await.unwrap();
+        assert_eq!(imp.imported, 3);
+
+        let ov = bank_repo.overview(Some(fy.id)).await.unwrap();
+        assert_eq!(ov.unmatched_count, 3);
+
+        let sjv = ov
+            .transactions
+            .iter()
+            .find(|t| t.description.contains("Stöd SJV"))
+            .unwrap();
+        let sjv_rule = sjv.suggested_rule.as_ref().expect("SJV rule should match");
+        assert!(sjv_rule.is_custom_rule);
+        assert!(sjv_rule.rule_name.contains("SJV"));
+
+        let dep = ov
+            .transactions
+            .iter()
+            .find(|t| t.amount == 5000.0)
+            .unwrap();
+        assert_eq!(
+            dep.suggested_rule.as_ref().unwrap().rule_name,
+            "Egen insättning privatkonto"
+        );
+
+        let wdr = ov
+            .transactions
+            .iter()
+            .find(|t| t.amount == -2000.0)
+            .unwrap();
+        assert_eq!(
+            wdr.suggested_rule.as_ref().unwrap().rule_name,
+            "Eget uttag privatkonto"
+        );
+
+        // Quick-book the SJV grant and verify it balances & links automatically
+        let ver = bank_repo
+            .quick_book(
+                sjv.id,
+                sjv_rule.template_id,
+                Some(&sjv_rule.description_override),
+                Some(fy.id),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ver.description, "Stöd Jordbruksverket (momsfritt)");
+
+        let ov_after = bank_repo.overview(Some(fy.id)).await.unwrap();
+        assert_eq!(ov_after.unmatched_count, 2);
     }
 }

@@ -7,6 +7,7 @@ import type {
   BalanceSheet,
   BankImportSummary,
   BankOverview,
+  BankRule,
   CompanySettings,
   CreateInvoicePayload,
   CreateVerifierWithTransactions,
@@ -33,6 +34,7 @@ import type {
   UpdateAccount,
   UpdateCompanySettings,
   UpdateVerifier,
+  UpsertBankRule,
   UpsertVerifierTemplate,
   VatReport,
   Verifier,
@@ -584,6 +586,41 @@ export function setBankIgnored(bankTxId: number, ignored: boolean): Promise<void
 
 export function clearBankTransactions(): Promise<void> {
   return apiFetch<void>('/bank', { method: 'DELETE' });
+}
+
+export function getBankRules(): Promise<BankRule[]> {
+  return apiFetch<BankRule[]>('/bank/rules');
+}
+
+export function createBankRule(payload: UpsertBankRule): Promise<BankRule> {
+  return apiFetch<BankRule>('/bank/rules', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateBankRule(id: number, payload: UpsertBankRule): Promise<BankRule> {
+  return apiFetch<BankRule>(`/bank/rules/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteBankRule(id: number): Promise<void> {
+  return apiFetch<void>(`/bank/rules/${id}`, { method: 'DELETE' });
+}
+
+export function quickBookBankRow(
+  bankTxId: number,
+  payload: { templateId: number; descriptionOverride?: string; fiscalYearId?: number },
+): Promise<Verifier> {
+  return apiFetch<Verifier>(`/bank/${bankTxId}/quick-book`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }
 
 // ===== Mileage Log (Körjournal) =====

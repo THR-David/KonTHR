@@ -139,11 +139,13 @@ export function VerifierBookingForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPaperlessDoc?.id]);
 
-  // Pre-fill & auto-match template when booking from Bank CSV Reconciliation
+  // Pre-fill & auto-match rule/template when booking from Bank CSV Reconciliation
   useEffect(() => {
     if (!initialBankRow || templates.length === 0) return;
     setTransactionDate(initialBankRow.bookingDate);
-    setDescription(initialBankRow.description);
+    setDescription(
+      initialBankRow.suggestedRule?.descriptionOverride?.trim() || initialBankRow.description,
+    );
     if (initialBankRow.reference) setExternalReference(initialBankRow.reference);
     const absAmt = Math.abs(initialBankRow.amount).toFixed(2);
     setTemplateAmount(absAmt);
@@ -151,6 +153,9 @@ export function VerifierBookingForm({
     const hay = `${initialBankRow.description} ${initialBankRow.reference}`.toLowerCase();
     const isIncoming = initialBankRow.amount > 0;
     const matched =
+      (initialBankRow.suggestedRule
+        ? templates.find((t) => t.id === initialBankRow.suggestedRule!.templateId)
+        : undefined) ||
       templates.find((tpl) =>
         tpl.matchKeywords
           .split(',')

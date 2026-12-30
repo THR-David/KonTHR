@@ -545,6 +545,36 @@ export interface AutofillSuggestion {
   lines: NewVerifierLine[];
 }
 
+export interface BankRule {
+  id: number;
+  name: string;
+  pattern: string;
+  direction: 'any' | 'in' | 'out';
+  templateId: number;
+  templateName: string;
+  descriptionOverride: string;
+  priority: number;
+  createdAt: string;
+}
+
+export interface UpsertBankRule {
+  name: string;
+  pattern: string;
+  direction: 'any' | 'in' | 'out';
+  templateId: number;
+  descriptionOverride?: string;
+  priority?: number;
+}
+
+export interface MatchedBankRule {
+  ruleId: number | null;
+  ruleName: string;
+  templateId: number;
+  templateName: string;
+  descriptionOverride: string;
+  isCustomRule: boolean;
+}
+
 export interface BankTransactionView {
   id: number;
   bookingDate: string;
@@ -560,6 +590,7 @@ export interface BankTransactionView {
     description: string;
     exactLink: boolean;
   } | null;
+  suggestedRule: MatchedBankRule | null;
 }
 
 export interface BankOverview {
