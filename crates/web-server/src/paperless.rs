@@ -49,7 +49,7 @@ pub async fn resolve_paperless_config(pool: &SqlitePool) -> anyhow::Result<Paper
     let booked_tag = if !settings.paperless_booked_tag.trim().is_empty() {
         settings.paperless_booked_tag
     } else {
-        std::env::var("PAPERLESS_BOOKED_TAG").unwrap_or_else(|_| "bokförd".to_string())
+        std::env::var("PAPERLESS_BOOKED_TAG").unwrap_or_default()
     }
     .trim()
     .to_string();

@@ -88,22 +88,22 @@ export function TransactionEntry({
       </div>
 
       <div className="border border-zinc-800 rounded-xl overflow-hidden bg-zinc-950/50">
-        <table className="w-full">
+        <table className="w-full table-fixed">
           <thead className="bg-zinc-800/50 border-b border-zinc-800">
             <tr>
-              <th className="px-3 py-2.5 text-left text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+              <th className="px-3 py-2.5 text-left text-[11px] font-semibold text-zinc-400 uppercase tracking-wider w-[38%]">
                 Konto
               </th>
-              <th className="px-3 py-2.5 text-left text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+              <th className="px-2 py-2.5 text-left text-[11px] font-semibold text-zinc-400 uppercase tracking-wider w-[24%]">
                 Text
               </th>
-              <th className="px-3 py-2.5 text-right text-[11px] font-semibold text-zinc-400 uppercase tracking-wider w-28">
+              <th className="px-2 py-2.5 text-right text-[11px] font-semibold text-zinc-400 uppercase tracking-wider w-[15%]">
                 Debet
               </th>
-              <th className="px-3 py-2.5 text-right text-[11px] font-semibold text-zinc-400 uppercase tracking-wider w-28">
+              <th className="px-2 py-2.5 text-right text-[11px] font-semibold text-zinc-400 uppercase tracking-wider w-[15%]">
                 Kredit
               </th>
-              <th className="px-2 py-2.5 w-16" />
+              <th className="px-2 py-2.5 w-[8%]" />
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/70">

@@ -32,3 +32,7 @@ frontend/dist/
 # Logs & OS
 *.log
 .DS_Store
+
+# Local agent instructions
+AGENTS.md
+agents.md

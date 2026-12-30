@@ -11,6 +11,8 @@ import {
   getPaperlessSuggestion,
   getTemplates,
   linkBankVerifier,
+  paperlessPreviewUrl,
+  paperlessThumbUrl,
   uploadAttachment,
 } from '../api/client';
 import type {
@@ -30,8 +32,17 @@ import {
   Search,
   Check,
   Wand2,
+  ExternalLink,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import clsx from 'clsx';
+
+interface AttachmentPreview {
+  title: string;
+  url: string;
+  isImage: boolean;
+}
 
 interface VerifierBookingFormProps {
   initialPaperlessDoc?: PaperlessDocumentItem | null;
@@ -39,6 +50,7 @@ interface VerifierBookingFormProps {
   onSuccess: () => void;
   onCancel?: () => void;
   embedded?: boolean;
+  onPreviewChange?: (preview: AttachmentPreview | null) => void;
 }
 
 export function VerifierBookingForm({
@@ -47,6 +59,7 @@ export function VerifierBookingForm({
   onSuccess,
   onCancel,
   embedded = false,
+  onPreviewChange,
 }: VerifierBookingFormProps) {
   const queryClient = useQueryClient();
 
@@ -116,13 +129,23 @@ export function VerifierBookingForm({
       const suggestion = await getPaperlessSuggestion(docId);
       setAutofillInfo(suggestion);
       if (suggestion.series) setSeries(suggestion.series);
-      if (suggestion.transactionDate) setTransactionDate(suggestion.transactionDate);
+      // Keep bank booking date when reconciling from Bank CSV (kontantmetoden uses payment date)
+      if (!initialBankRow && suggestion.transactionDate) {
+        setTransactionDate(suggestion.transactionDate);
+      }
       if (suggestion.description) setDescription(suggestion.description);
       if (suggestion.externalReference) setExternalReference(suggestion.externalReference);
-      if (suggestion.detectedTotal) setTemplateAmount(suggestion.detectedTotal);
+      if (!initialBankRow && suggestion.detectedTotal) {
+        setTemplateAmount(suggestion.detectedTotal);
+      }
       if (suggestion.matchedTemplateId) setSelectedTemplateId(suggestion.matchedTemplateId);
-      if (suggestion.lines.length >= 2) {
+      if (!initialBankRow && suggestion.lines.length >= 2) {
         setTransactions(suggestion.lines);
+      } else if (initialBankRow && suggestion.matchedTemplateId) {
+        const absAmt = Math.abs(initialBankRow.amount).toFixed(2);
+        applyTemplate(suggestion.matchedTemplateId, absAmt)
+          .then((lines) => setTransactions(lines))
+          .catch(() => {});
       }
     } catch {
       // Non-fatal: user can still fill manually
@@ -130,6 +153,32 @@ export function VerifierBookingForm({
       setAutofillLoading(false);
     }
   };
+
+  // Notify parent modal whenever linked Paperless doc or local PDF/image changes for split-screen preview
+  useEffect(() => {
+    if (!onPreviewChange) return;
+    if (linkedDoc) {
+      onPreviewChange({
+        title: `Paperless #${linkedDoc.id}: ${linkedDoc.title}`,
+        url: paperlessPreviewUrl(linkedDoc.id),
+        isImage: false,
+      });
+      return;
+    }
+    if (localFile) {
+      const objUrl = URL.createObjectURL(localFile);
+      const isImg =
+        localFile.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif)$/i.test(localFile.name);
+      onPreviewChange({
+        title: localFile.name,
+        url: objUrl,
+        isImage: isImg,
+      });
+      return () => URL.revokeObjectURL(objUrl);
+    }
+    onPreviewChange(null);
+  }, [linkedDoc, localFile, onPreviewChange]);
 
   useEffect(() => {
     if (initialPaperlessDoc) {
@@ -575,11 +624,18 @@ export function VerifierBookingForm({
                   }}
                   className="w-full px-4 py-3 text-left hover:bg-zinc-800 transition-colors flex items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-zinc-100 truncate">{doc.title}</div>
-                    <div className="text-xs text-zinc-500 mt-0.5">
-                      #{doc.id} · {doc.createdDate}
-                      {doc.correspondentName ? ` · ${doc.correspondentName}` : ''}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={paperlessThumbUrl(doc.id)}
+                      alt=""
+                      className="w-10 h-12 object-cover rounded-lg bg-zinc-950 border border-zinc-800 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-zinc-100 truncate">{doc.title}</div>
+                      <div className="text-xs text-zinc-500 mt-0.5">
+                        #{doc.id} · {doc.createdDate}
+                        {doc.correspondentName ? ` · ${doc.correspondentName}` : ''}
+                      </div>
                     </div>
                   </div>
                   {doc.bookedVerifier && (
@@ -609,33 +665,101 @@ export default function CreateVerifierModal({
   onClose,
   initialBankRow,
 }: CreateVerifierModalProps) {
+  const [preview, setPreview] = useState<AttachmentPreview | null>(null);
+  const [showPreview, setShowPreview] = useState(true);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setPreview(null);
+      setShowPreview(true);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const splitActive = !!preview && showPreview;
 
   return (
     <div className="fixed inset-0 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-zinc-900 rounded-2xl border border-zinc-800 shadow-2xl max-w-3xl w-full flex flex-col max-h-[92vh]">
-        <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between">
+      <div
+        className={clsx(
+          'bg-zinc-900 rounded-2xl border border-zinc-800 shadow-2xl w-full flex flex-col max-h-[92vh] transition-all',
+          splitActive ? 'max-w-6xl' : 'max-w-3xl',
+        )}
+      >
+        <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-white">Nytt verifikat</h2>
             <p className="text-xs text-zinc-400">
               Välj en av dina sparade mallar, autofyll från Paperless-ngx eller kontera manuellt
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-zinc-400 hover:text-white p-1.5 hover:bg-zinc-800 rounded-lg"
-          >
-            <X size={20} />
-          </button>
+          <div className="flex items-center gap-2">
+            {preview && (
+              <button
+                type="button"
+                onClick={() => setShowPreview((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200"
+              >
+                {showPreview ? <EyeOff size={14} /> : <Eye size={14} />}
+                {showPreview ? 'Dölj underlag' : 'Visa underlag'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-zinc-400 hover:text-white p-1.5 hover:bg-zinc-800 rounded-lg"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6">
-          <VerifierBookingForm
-            initialBankRow={initialBankRow}
-            onSuccess={onClose}
-            onCancel={onClose}
-          />
+        <div
+          className={clsx(
+            'flex-1 overflow-hidden',
+            splitActive ? 'grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-zinc-800' : 'flex flex-col',
+          )}
+        >
+          {splitActive && preview && (
+            <div className="flex flex-col bg-zinc-950 min-h-[320px] lg:min-h-0">
+              <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2 bg-zinc-900/60">
+                <span className="text-xs font-medium text-zinc-300 truncate">{preview.title}</span>
+                <a
+                  href={preview.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 shrink-0"
+                >
+                  Öppna <ExternalLink size={12} />
+                </a>
+              </div>
+              <div className="flex-1 overflow-auto flex items-center justify-center p-2">
+                {preview.isImage ? (
+                  <img
+                    src={preview.url}
+                    alt={preview.title}
+                    className="max-w-full max-h-full object-contain rounded-lg"
+                  />
+                ) : (
+                  <iframe
+                    src={preview.url}
+                    title={preview.title}
+                    className="w-full h-full min-h-[500px] rounded-lg border-0 bg-white"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto p-6">
+            <VerifierBookingForm
+              initialBankRow={initialBankRow}
+              onSuccess={onClose}
+              onCancel={onClose}
+              onPreviewChange={setPreview}
+            />
+          </div>
         </div>
       </div>
     </div>
