@@ -280,9 +280,42 @@ fn extract_date_from_ocr(ocr: &str) -> Option<String> {
     None
 }
 
+/// Word-boundary aware substring search (Unicode-safe):
+/// Prevents e.g. keyword "ränta" from matching "dröjsmålsränta" or "tre" matching "street".
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let pos = start + rel;
+        let end = pos + needle.len();
+        let before_ok = haystack[..pos]
+            .chars()
+            .next_back()
+            .map(|c| !c.is_alphabetic())
+            .unwrap_or(true);
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .map(|c| !c.is_alphabetic())
+            .unwrap_or(true);
+        if before_ok && after_ok {
+            return true;
+        }
+        if let Some(ch) = haystack[pos..].chars().next() {
+            start = pos + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    false
+}
+
 fn match_best_template<'a>(
     templates: &'a [VerifierTemplate],
-    haystack_lower: &str,
+    header_lower: &str,
+    body_lower: &str,
 ) -> Option<(&'a VerifierTemplate, String)> {
     let mut best: Option<(&VerifierTemplate, usize, String)> = None;
 
@@ -292,8 +325,16 @@ fn match_best_template<'a>(
 
         for raw_kw in tpl.match_keywords.split(',') {
             let kw = raw_kw.trim().to_lowercase();
-            if kw.len() >= 2 && haystack_lower.contains(&kw) {
-                // Longer keyword = stronger match
+            if kw.len() < 2 {
+                continue;
+            }
+            if contains_word(header_lower, &kw) {
+                let pts = kw.len() + 100;
+                if pts > score {
+                    score = pts;
+                    matched_kw = raw_kw.trim().to_string();
+                }
+            } else if contains_word(body_lower, &kw) {
                 let pts = kw.len() + 10;
                 if pts > score {
                     score = pts;
@@ -337,20 +378,20 @@ pub async fn suggest_verifier_from_paperless(
         _ => doc.title.trim().to_string(),
     };
 
-    let haystack = format!(
-        "{} {} {} {}",
+    let header_lower = format!(
+        "{} {} {}",
         doc.correspondent_name.as_deref().unwrap_or(""),
         doc.title,
-        doc.tag_names.join(" "),
-        doc.content
+        doc.tag_names.join(" ")
     )
     .to_lowercase();
+    let body_lower = doc.content.to_lowercase();
 
     let tpl_repo = TemplateRepository::new(pool);
     let templates = tpl_repo.list().await?;
 
-    // 1. Try matching user's custom templates via match_keywords
-    if let Some((tpl, matched_kw)) = match_best_template(&templates, &haystack) {
+    // 1. Try matching user's custom templates via match_keywords (word-boundary + header priority)
+    if let Some((tpl, matched_kw)) = match_best_template(&templates, &header_lower, &body_lower) {
         let lines = if let Some(ref tot) = total_str {
             tpl_repo.apply_template(tpl, tot).await?
         } else {
@@ -582,5 +623,16 @@ mod tests {
         let ocr = "Fakturanummer: 2026-441\nTotalt inkl. moms 12 500,00 kr\nMoms 25%: 2 500,00 kr";
         assert_eq!(extract_total_ore(ocr), Some(1250000));
         assert_eq!(extract_reference(ocr).as_deref(), Some("2026-441"));
+    }
+
+    #[test]
+    fn test_word_boundary_prevents_false_keyword_matches() {
+        assert!(!contains_word(
+            "vid försenad betalning debiteras dröjsmålsränta enligt räntelagen",
+            "ränta"
+        ));
+        assert!(!contains_word("storgatan street 12", "tre"));
+        assert!(contains_word("faktura från olssons frö ab", "olssons frö"));
+        assert!(contains_word("låneränta 4,5% för perioden", "låneränta"));
     }
 }

@@ -9,6 +9,17 @@
     color: #f4f4f5;
   }
 
+  /* Hide browser number-input spinners so SEK amounts stay crisp and readable */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
   /* Custom subtle dark scrollbars */
   ::-webkit-scrollbar {
     width: 8px;
